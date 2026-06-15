@@ -1,23 +1,28 @@
-﻿using System.Text;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
+using TranslatePccs.App.ViewModels;
 
 namespace TranslatePccs.App;
 
-/// <summary>
-/// Interaction logic for MainWindow.xaml
-/// </summary>
 public partial class MainWindow : Window
 {
-    public MainWindow()
+    private readonly SubtitleWindow _subtitleWindow;
+    private readonly OperatorViewModel _viewModel;
+
+    public MainWindow(OperatorViewModel viewModel, SubtitleWindow subtitleWindow)
     {
         InitializeComponent();
+        _viewModel = viewModel;
+        _subtitleWindow = subtitleWindow;
+        DataContext = viewModel;
+    }
+
+    protected override void OnContentRendered(EventArgs e)
+    {
+        base.OnContentRendered(e);
+        if (_viewModel.SelectedMonitor is not null)
+        {
+            _subtitleWindow.PlaceOnMonitor(_viewModel.SelectedMonitor, _viewModel.SelectedDisplayMode);
+            _subtitleWindow.Show();
+        }
     }
 }
