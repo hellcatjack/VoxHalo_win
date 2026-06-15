@@ -1,2 +1,3 @@
 .superpowers/
-
+.dotnet/
+dotnet-install.ps1
