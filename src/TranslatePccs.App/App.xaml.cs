@@ -29,6 +29,12 @@ public partial class App : System.Windows.Application
         services.AddSingleton<SubtitleWindow>();
         services.AddSingleton<MainWindow>();
         _services = services.BuildServiceProvider();
+        var coordinator = _services.GetRequiredService<SubtitleSessionCoordinator>();
+        var subtitleViewModel = _services.GetRequiredService<SubtitleViewModel>();
+        coordinator.SubtitleChanged += (_, display) =>
+        {
+            Dispatcher.Invoke(() => subtitleViewModel.Update(display));
+        };
         MainWindow = _services.GetRequiredService<MainWindow>();
         MainWindow.Show();
     }

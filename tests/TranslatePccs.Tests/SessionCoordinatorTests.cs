@@ -24,6 +24,24 @@ public sealed class SessionCoordinatorTests
         audio.StartedDevice.Should().Be(device);
     }
 
+    [Fact]
+    public async Task StartResetsSubtitleStateToSelectedDirection()
+    {
+        var client = new FakeVoxBridgeClient();
+        var audio = new FakeAudioCaptureService();
+        var store = new SubtitleStateStore(TranslationDirection.ChineseToEnglish);
+        var coordinator = new SubtitleSessionCoordinator(client, audio, store);
+
+        await coordinator.StartAsync(
+            new Uri("ws://127.0.0.1:8024/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("line", "USB Line In", false),
+            CancellationToken.None);
+
+        store.Current.TargetLanguage.Should().Be("Chinese");
+        store.Current.SourceLanguage.Should().Be("English");
+    }
+
     private sealed class FakeVoxBridgeClient : IVoxBridgeClient
     {
         public event EventHandler<VoxBridgeEvent>? EventReceived;

@@ -19,10 +19,18 @@ public partial class MainWindow : Window
     protected override void OnContentRendered(EventArgs e)
     {
         base.OnContentRendered(e);
+        ShowSubtitleWindowOnSelectedMonitor();
+    }
+
+    public void ShowSubtitleWindowOnSelectedMonitor()
+    {
         if (_viewModel.SelectedMonitor is not null)
         {
             _subtitleWindow.PlaceOnMonitor(_viewModel.SelectedMonitor, _viewModel.SelectedDisplayMode);
-            _subtitleWindow.Show();
+            if (!_subtitleWindow.IsVisible)
+            {
+                _subtitleWindow.Show();
+            }
         }
     }
 }

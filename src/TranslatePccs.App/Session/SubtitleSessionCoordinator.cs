@@ -26,6 +26,7 @@ public sealed class SubtitleSessionCoordinator
     public async Task StartAsync(Uri backendUri, TranslationDirection direction, AudioDeviceInfo device, CancellationToken cancellationToken)
     {
         _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _store.ResetDirection(direction);
         await _client.ConnectAsync(backendUri, _sessionCts.Token);
         await _client.StartAsync(direction, _sessionCts.Token);
         await _audio.StartAsync(device, _sessionCts.Token);

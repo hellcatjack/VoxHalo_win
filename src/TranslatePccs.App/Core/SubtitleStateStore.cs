@@ -4,7 +4,7 @@ namespace TranslatePccs.App.Core;
 
 public sealed class SubtitleStateStore
 {
-    private readonly TranslationDirection _direction;
+    private TranslationDirection _direction;
     private readonly List<SubtitleRow> _rows = [];
     private string _partialReference = "";
     private bool _isProcessing;
@@ -18,6 +18,15 @@ public sealed class SubtitleStateStore
     public SubtitleDisplayModel Current { get; private set; }
 
     public IReadOnlyList<SubtitleRow> Rows => _rows;
+
+    public void ResetDirection(TranslationDirection direction)
+    {
+        _direction = direction;
+        _rows.Clear();
+        _partialReference = "";
+        _isProcessing = false;
+        Current = SubtitleDisplayModel.Empty(direction);
+    }
 
     public SubtitleDisplayModel Apply(VoxBridgeEvent evt)
     {
