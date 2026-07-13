@@ -7,7 +7,17 @@ public static class VoxBridgeEventParser
     public static VoxBridgeEvent Parse(string json)
     {
         using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
+        return Parse(document.RootElement);
+    }
+
+    public static VoxBridgeEvent Parse(ReadOnlyMemory<byte> utf8Json)
+    {
+        using var document = JsonDocument.Parse(utf8Json);
+        return Parse(document.RootElement);
+    }
+
+    private static VoxBridgeEvent Parse(JsonElement root)
+    {
         var rawType = ReadString(root, "type") ?? "";
 
         return new VoxBridgeEvent
@@ -16,6 +26,9 @@ public static class VoxBridgeEventParser
             RawType = rawType,
             SentenceId = ReadString(root, "sentence_id"),
             Text = ReadString(root, "text"),
+            StateText = ReadString(root, "state_text"),
+            DeltaText = ReadString(root, "delta_text"),
+            TextReset = ReadBool(root, "text_reset"),
             TentativeText = ReadString(root, "tentative_text"),
             CommittedText = ReadString(root, "committed_text"),
             Translation = ReadString(root, "translation"),
@@ -27,7 +40,10 @@ public static class VoxBridgeEventParser
             TranslationTargetLanguage = ReadString(root, "translation_target_language"),
             Seq = ReadInt(root, "seq"),
             SampleRate = ReadInt(root, "sample_rate"),
-            TimestampMs = ReadLong(root, "ts_ms")
+            TimestampMs = ReadLong(root, "ts_ms"),
+            SliceCommit = ReadBool(root, "slice_commit"),
+            IsStable = ReadBool(root, "is_stable"),
+            Stability = ReadStability(root)
         };
     }
 
@@ -41,6 +57,7 @@ public static class VoxBridgeEventParser
             "sentence_updated" => VoxBridgeEventType.SentenceUpdated,
             "sentence_translation" => VoxBridgeEventType.SentenceTranslation,
             "sentence_reset" => VoxBridgeEventType.SentenceReset,
+            "translation_direction" => VoxBridgeEventType.TranslationDirection,
             "processing" => VoxBridgeEventType.Processing,
             "final" => VoxBridgeEventType.Final,
             "error" => VoxBridgeEventType.Error,
@@ -58,8 +75,34 @@ public static class VoxBridgeEventParser
             ? result
             : null;
 
+    private static bool? ReadBool(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : null;
+
     private static long? ReadLong(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.TryGetInt64(out var result)
             ? result
             : null;
+
+    private static VoxBridgeStability? ReadStability(JsonElement root)
+    {
+        if (!root.TryGetProperty("stability", out var value) || value.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        return new VoxBridgeStability
+        {
+            IsStable = ReadBool(value, "is_stable"),
+            Phase = ReadString(value, "phase"),
+            Reason = ReadString(value, "reason"),
+            SentenceId = ReadString(value, "sentence_id"),
+            SegmentId = ReadInt(value, "segment_id"),
+            Seq = ReadInt(value, "seq"),
+            CommittedCount = ReadInt(value, "committed_count"),
+            TentativeChars = ReadInt(value, "tentative_chars"),
+            UnstableChars = ReadInt(value, "unstable_chars")
+        };
+    }
 }

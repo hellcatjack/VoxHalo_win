@@ -8,8 +8,9 @@ public interface IVoxBridgeClient : IAsyncDisposable
     event EventHandler<string>? StatusChanged;
 
     bool IsConnected { get; }
-    Task ConnectAsync(Uri uri, CancellationToken cancellationToken);
+    Task ConnectAsync(Uri uri, VoxBridgeAuthCredentials? authCredentials, CancellationToken cancellationToken);
     Task StartAsync(TranslationDirection direction, CancellationToken cancellationToken);
+    Task SetTranslationDirectionAsync(TranslationDirection direction, CancellationToken cancellationToken);
     Task SendAudioFrameAsync(byte[] pcm16Frame, CancellationToken cancellationToken);
     Task FinishAsync(CancellationToken cancellationToken);
 }

@@ -2,12 +2,13 @@ using NAudio.Wave;
 
 namespace TranslatePccs.App.Audio;
 
-public sealed class NAudioCaptureService : IAudioCaptureService
+public sealed class NAudioCaptureService : IAudioCaptureService, IDisposable
 {
     public const string SystemAudioDeviceId = "system-default-loopback";
 
     private WaveInEvent? _waveIn;
     private WasapiLoopbackCapture? _loopback;
+    private bool _disposed;
 
     public event EventHandler<byte[]>? PcmFrameReady;
 
@@ -87,17 +88,36 @@ public sealed class NAudioCaptureService : IAudioCaptureService
 
     public async ValueTask DisposeAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         await StopAsync();
+        _disposed = true;
+        GC.SuppressFinalize(this);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        StopAsync().GetAwaiter().GetResult();
+        _disposed = true;
+        GC.SuppressFinalize(this);
     }
 
     public static AudioDeviceInfo SelectPreferredInput(IEnumerable<AudioDeviceInfo> devices)
     {
         var list = devices.ToList();
-        return list.FirstOrDefault(device =>
-            device.Name.Contains("line", StringComparison.OrdinalIgnoreCase) ||
-            device.Name.Contains("usb", StringComparison.OrdinalIgnoreCase) ||
-            device.Name.Contains("codec", StringComparison.OrdinalIgnoreCase))
-            ?? list.FirstOrDefault(device => device.IsSystemAudio || device.Id == SystemAudioDeviceId)
+        return list.FirstOrDefault(device => device.IsSystemAudio || device.Id == SystemAudioDeviceId)
+            ?? list.FirstOrDefault(device =>
+                device.Name.Contains("line", StringComparison.OrdinalIgnoreCase) ||
+                device.Name.Contains("usb", StringComparison.OrdinalIgnoreCase) ||
+                device.Name.Contains("codec", StringComparison.OrdinalIgnoreCase))
             ?? list.FirstOrDefault()
             ?? new AudioDeviceInfo("", "No input device", false);
     }
@@ -118,19 +138,6 @@ public sealed class NAudioCaptureService : IAudioCaptureService
             return [];
         }
 
-        var mono = new float[sourceFrames];
-        for (var frame = 0; frame < sourceFrames; frame++)
-        {
-            var frameOffset = frame * sourceFormat.BlockAlign;
-            var sum = 0.0f;
-            for (var channel = 0; channel < sourceFormat.Channels; channel++)
-            {
-                sum += ReadSample(buffer, frameOffset, channel, sourceFormat);
-            }
-
-            mono[frame] = sum / Math.Max(1, sourceFormat.Channels);
-        }
-
         var targetFrames = Math.Max(1, (int)Math.Round(sourceFrames * (16000.0 / sourceFormat.SampleRate)));
         var output = new byte[targetFrames * 2];
         for (var targetFrame = 0; targetFrame < targetFrames; targetFrame++)
@@ -139,7 +146,9 @@ public sealed class NAudioCaptureService : IAudioCaptureService
             var left = Math.Min(sourceFrames - 1, (int)Math.Floor(sourcePosition));
             var right = Math.Min(sourceFrames - 1, left + 1);
             var fraction = (float)(sourcePosition - left);
-            var value = mono[left] + ((mono[right] - mono[left]) * fraction);
+            var leftValue = ReadMonoSample(buffer, left * sourceFormat.BlockAlign, sourceFormat);
+            var rightValue = ReadMonoSample(buffer, right * sourceFormat.BlockAlign, sourceFormat);
+            var value = leftValue + ((rightValue - leftValue) * fraction);
             var pcm = (short)Math.Clamp((int)Math.Round(value * short.MaxValue), short.MinValue, short.MaxValue);
             var offset = targetFrame * 2;
             output[offset] = (byte)(pcm & 0xff);
@@ -147,6 +156,17 @@ public sealed class NAudioCaptureService : IAudioCaptureService
         }
 
         return output;
+    }
+
+    private static float ReadMonoSample(byte[] buffer, int frameOffset, WaveFormat sourceFormat)
+    {
+        var sum = 0.0f;
+        for (var channel = 0; channel < sourceFormat.Channels; channel++)
+        {
+            sum += ReadSample(buffer, frameOffset, channel, sourceFormat);
+        }
+
+        return sum / Math.Max(1, sourceFormat.Channels);
     }
 
     private static float ReadSample(byte[] buffer, int frameOffset, int channel, WaveFormat sourceFormat)
@@ -158,7 +178,10 @@ public sealed class NAudioCaptureService : IAudioCaptureService
             return 0;
         }
 
-        if (sourceFormat.Encoding == WaveFormatEncoding.IeeeFloat && sourceFormat.BitsPerSample == 32)
+        if (sourceFormat.BitsPerSample == 32 &&
+            (sourceFormat.Encoding == WaveFormatEncoding.IeeeFloat ||
+             sourceFormat is WaveFormatExtensible extensible &&
+             extensible.SubFormat == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT))
         {
             return Math.Clamp(BitConverter.ToSingle(buffer, offset), -1.0f, 1.0f);
         }

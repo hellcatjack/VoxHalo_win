@@ -2,7 +2,7 @@
 
 ## Summary
 
-Build a Windows native bilingual subtitle application for church worship. The first version is a .NET 8 WPF desktop application with an operator control window and a separate subtitle display window. It connects to the existing VoxBridge/Qwen3-ASR WebSocket backend at `ws://192.168.1.31:8024/ws`.
+Build a Windows native bilingual subtitle application for church worship. The first version is a .NET 8 WPF desktop application with an operator control window and a separate subtitle display window. It connects to the existing VoxBridge/Qwen3-ASR WebSocket backend at `wss://ushome.amycat.com:18024/ws`.
 
 The application must not modify the backend source code under `hellcat@192.168.1.31:/data/Qwen3-ASR` without explicit user approval. The client treats that backend as an externally managed service for the first version.
 
@@ -50,7 +50,7 @@ The WPF application has these primary modules:
 The data flow is:
 
 1. Operator selects translation direction, audio source, monitor, and display mode.
-2. Client connects to `ws://192.168.1.31:8024/ws`.
+2. Client connects to `wss://ushome.amycat.com:18024/ws`.
 3. Client waits for backend `ready`.
 4. Client sends a `start` JSON message with ASR language and translation direction.
 5. `AudioCaptureService` streams PCM16 frames as WebSocket binary messages.
@@ -83,7 +83,7 @@ Direction is locked while a session is running. To change direction, the operato
 The first version targets the existing VoxBridge WebSocket endpoint:
 
 ```text
-ws://192.168.1.31:8024/ws
+wss://ushome.amycat.com:18024/ws
 ```
 
 Expected startup behavior:
@@ -151,7 +151,7 @@ The implementation should use established Windows audio APIs from .NET, such as 
 The operator window includes:
 
 - Direction selector with `Chinese -> English` and `English -> Chinese`.
-- Backend URL textbox defaulting to `ws://192.168.1.31:8024/ws`.
+- Backend URL textbox defaulting to `wss://ushome.amycat.com:18024/ws`.
 - Audio source selector.
 - Monitor selector with screen names and bounds.
 - Display mode selector: full screen first, overlay when available.
@@ -223,7 +223,7 @@ Unit tests:
 
 Manual verification:
 
-- Connect to an already running backend at `ws://192.168.1.31:8024/ws`.
+- Connect to an already running backend at `wss://ushome.amycat.com:18024/ws`.
 - Start `Chinese -> English`; verify `language` is `Chinese` and `translation_direction` is `zh2en`.
 - Start `English -> Chinese`; verify `language` is `English` and `translation_direction` is `en2zh`.
 - Select a USB or line-input audio device and confirm frames are sent.

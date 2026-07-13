@@ -1,4 +1,4 @@
-using FluentAssertions;
+﻿using FluentAssertions;
 using TranslatePccs.App.Audio;
 
 namespace TranslatePccs.Tests;
@@ -6,7 +6,7 @@ namespace TranslatePccs.Tests;
 public sealed class AudioCaptureServiceTests
 {
     [Fact]
-    public void PreferredInputChoosesLineOrUsbBeforeGenericMicrophone()
+    public void PreferredInputChoosesSystemAudioForPlaybackSubtitles()
     {
         var devices = new[]
         {
@@ -15,7 +15,7 @@ public sealed class AudioCaptureServiceTests
             new AudioDeviceInfo("usb", "USB Audio CODEC Line In", false)
         };
 
-        NAudioCaptureService.SelectPreferredInput(devices).Id.Should().Be("usb");
+        NAudioCaptureService.SelectPreferredInput(devices).Id.Should().Be(NAudioCaptureService.SystemAudioDeviceId);
     }
 
     [Fact]
@@ -63,6 +63,41 @@ public sealed class AudioCaptureServiceTests
         pcm.Should().HaveCount(160 * 2);
         var sample = BitConverter.ToInt16(pcm, 0);
         sample.Should().BeInRange(16380, 16390);
+    }
+
+    [Fact]
+    public void ConvertsExtensibleFloatStereoToPcm16Mono16k()
+    {
+        var sourceFormat = new NAudio.Wave.WaveFormatExtensible(48000, 32, 2, 3);
+        var sourceFrames = 480;
+        var source = new byte[sourceFrames * sourceFormat.BlockAlign];
+        for (var frame = 0; frame < sourceFrames; frame++)
+        {
+            WriteFloat(source, frame * sourceFormat.BlockAlign, 0.5f);
+            WriteFloat(source, frame * sourceFormat.BlockAlign + sizeof(float), 0.5f);
+        }
+
+        var pcm = NAudioCaptureService.ConvertToPcm16Mono16k(source, source.Length, sourceFormat);
+
+        pcm.Should().HaveCount(160 * 2);
+        var sample = BitConverter.ToInt16(pcm, 0);
+        sample.Should().BeInRange(16380, 16390);
+    }
+
+    [Fact]
+    public void ConvertToPcm16Mono16kAvoidsIntermediateMonoBufferAllocation()
+    {
+        var sourceFormat = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+        var sourceFrames = 48_000;
+        var source = new byte[sourceFrames * sourceFormat.BlockAlign];
+
+        GC.Collect();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var pcm = NAudioCaptureService.ConvertToPcm16Mono16k(source, source.Length, sourceFormat);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        pcm.Should().HaveCount(16_000 * 2);
+        allocated.Should().BeLessThan(80_000);
     }
 
     private static void WriteFloat(byte[] buffer, int offset, float value)
