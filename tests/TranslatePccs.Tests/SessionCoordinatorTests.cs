@@ -358,7 +358,10 @@ public sealed class SessionCoordinatorTests
             return Task.CompletedTask;
         }
 
-        public Task StartAsync(TranslationDirection direction, CancellationToken cancellationToken)
+        public Task StartAsync(
+            TranslationDirection direction,
+            IReadOnlyList<string> asrContextTerms,
+            CancellationToken cancellationToken)
         {
             StartCount++;
             StartedDirection = direction;

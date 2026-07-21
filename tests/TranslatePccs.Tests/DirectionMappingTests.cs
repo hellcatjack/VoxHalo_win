@@ -26,12 +26,13 @@ public sealed class DirectionMappingTests
     [Fact]
     public void StartPayloadUsesVoxBridgeProtocolNames()
     {
-        var message = VoxBridgeStartMessage.Create(TranslationDirection.EnglishToChinese);
+        var message = VoxBridgeStartMessage.Create(TranslationDirection.EnglishToChinese, []);
 
         var json = JsonSerializer.Serialize(message, VoxBridgeStartMessage.JsonOptions);
 
         json.Should().Contain("\"type\":\"start\"");
         json.Should().Contain("\"language\":\"English\"");
         json.Should().Contain("\"translation_direction\":\"en2zh\"");
+        json.Should().Contain("\"asr_context_terms\":[]");
     }
 }

@@ -233,7 +233,10 @@ public sealed class MainWindowTests
 
         public Task ConnectAsync(Uri uri, VoxBridgeAuthCredentials? authCredentials, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task StartAsync(TranslationDirection direction, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StartAsync(
+            TranslationDirection direction,
+            IReadOnlyList<string> asrContextTerms,
+            CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task SetTranslationDirectionAsync(TranslationDirection direction, CancellationToken cancellationToken) => Task.CompletedTask;
 

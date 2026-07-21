@@ -82,9 +82,12 @@ public sealed class VoxBridgeClient : IVoxBridgeClient, IDisposable
         return builder.Uri;
     }
 
-    public Task StartAsync(TranslationDirection direction, CancellationToken cancellationToken)
+    public Task StartAsync(
+        TranslationDirection direction,
+        IReadOnlyList<string> asrContextTerms,
+        CancellationToken cancellationToken)
     {
-        var message = VoxBridgeStartMessage.Create(direction);
+        var message = VoxBridgeStartMessage.Create(direction, asrContextTerms);
         var json = JsonSerializer.Serialize(message, VoxBridgeStartMessage.JsonOptions);
         return SendTextAsync(json, cancellationToken);
     }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using TranslatePccs.App.Core;
 using TranslatePccs.App.Protocol;
@@ -20,12 +21,27 @@ public sealed class VoxBridgeClientTests
 
         await client.ConnectAsync(server.Uri, null, CancellationToken.None);
         await WaitUntilAsync(() => receivedEvents.Any(evt => evt.Type == VoxBridgeEventType.Ready));
-        await client.StartAsync(TranslationDirection.ChineseToEnglish, CancellationToken.None);
+        await client.StartAsync(
+            TranslationDirection.ChineseToEnglish,
+            ["Elisha", "Qwen3-ASR"],
+            CancellationToken.None);
+        await client.StartAsync(TranslationDirection.ChineseToEnglish, [], CancellationToken.None);
         await client.SendAudioFrameAsync(new byte[] { 1, 2, 3, 4 }, CancellationToken.None);
         await client.FinishAsync(CancellationToken.None);
-        await WaitUntilAsync(() => server.TextMessages.Count >= 2 && server.BinaryFrameCount == 1);
+        await WaitUntilAsync(() => server.TextMessages.Count >= 3 && server.BinaryFrameCount == 1);
 
-        server.TextMessages.Should().Contain(message => message.Contains("\"type\":\"start\"") && message.Contains("\"language\":\"Chinese\""));
+        var startMessages = server.TextMessages
+            .Where(message => message.Contains("\"type\":\"start\""))
+            .ToArray();
+        startMessages.Should().HaveCount(2);
+        using var requestedContext = JsonDocument.Parse(startMessages[0]);
+        requestedContext.RootElement.GetProperty("language").GetString().Should().Be("Chinese");
+        requestedContext.RootElement.GetProperty("asr_context_terms")
+            .EnumerateArray()
+            .Select(value => value.GetString())
+            .Should().Equal("Elisha", "Qwen3-ASR");
+        using var emptyContext = JsonDocument.Parse(startMessages[1]);
+        emptyContext.RootElement.GetProperty("asr_context_terms").GetArrayLength().Should().Be(0);
         server.TextMessages.Should().Contain(message => message.Contains("\"type\":\"finish\""));
         server.BinaryFrameCount.Should().Be(1);
         receivedEvents.Should().Contain(evt => evt.Type == VoxBridgeEventType.Ready);

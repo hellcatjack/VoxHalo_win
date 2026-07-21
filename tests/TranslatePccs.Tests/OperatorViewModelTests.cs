@@ -356,7 +356,10 @@ public sealed class OperatorViewModelTests
             return Task.CompletedTask;
         }
 
-        public Task StartAsync(TranslationDirection direction, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StartAsync(
+            TranslationDirection direction,
+            IReadOnlyList<string> asrContextTerms,
+            CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task SetTranslationDirectionAsync(TranslationDirection direction, CancellationToken cancellationToken) => Task.CompletedTask;
 

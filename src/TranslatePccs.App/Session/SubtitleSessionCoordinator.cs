@@ -79,7 +79,7 @@ public sealed class SubtitleSessionCoordinator
         });
         _store.ResetDirection(direction);
         await _client.ConnectAsync(backendUri, authCredentials, _sessionCts.Token);
-        await _client.StartAsync(direction, _sessionCts.Token);
+        await _client.StartAsync(direction, [], _sessionCts.Token);
         await _audio.StartAsync(device, _sessionCts.Token);
         StatusChanged?.Invoke(this, "Running");
     }
@@ -239,7 +239,7 @@ public sealed class SubtitleSessionCoordinator
 
             StatusChanged?.Invoke(this, "Reconnecting");
             await _client.ConnectAsync(_backendUri, _authCredentials, cancellationToken);
-            await _client.StartAsync(_direction, cancellationToken);
+            await _client.StartAsync(_direction, [], cancellationToken);
             _backendSessionFaulted = false;
             StatusChanged?.Invoke(this, "Running");
         }
