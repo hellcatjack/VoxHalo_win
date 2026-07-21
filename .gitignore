@@ -1,4 +1,5 @@
 .superpowers/
+.worktrees/
 .dotnet/
 dotnet-install.ps1
 bin/
