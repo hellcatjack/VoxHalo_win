@@ -21,6 +21,7 @@ public sealed class SubtitleSessionCoordinator
     private TaskCompletionSource? _finalEvent;
     private Uri? _backendUri;
     private VoxBridgeAuthCredentials? _authCredentials;
+    private IReadOnlyList<string> _asrContextTerms = Array.Empty<string>();
     private TranslationDirection _direction;
     private bool _isRunning;
     private bool _isStopping;
@@ -49,18 +50,36 @@ public sealed class SubtitleSessionCoordinator
     public event EventHandler<string>? StatusChanged;
 
     public Task StartAsync(Uri backendUri, TranslationDirection direction, AudioDeviceInfo device, CancellationToken cancellationToken) =>
-        StartAsync(backendUri, direction, device, null, cancellationToken);
+        StartAsync(backendUri, direction, device, null, [], cancellationToken);
+
+    public Task StartAsync(
+        Uri backendUri,
+        TranslationDirection direction,
+        AudioDeviceInfo device,
+        IReadOnlyList<string> asrContextTerms,
+        CancellationToken cancellationToken) =>
+        StartAsync(backendUri, direction, device, null, asrContextTerms, cancellationToken);
+
+    public Task StartAsync(
+        Uri backendUri,
+        TranslationDirection direction,
+        AudioDeviceInfo device,
+        VoxBridgeAuthCredentials? authCredentials,
+        CancellationToken cancellationToken) =>
+        StartAsync(backendUri, direction, device, authCredentials, [], cancellationToken);
 
     public async Task StartAsync(
         Uri backendUri,
         TranslationDirection direction,
         AudioDeviceInfo device,
         VoxBridgeAuthCredentials? authCredentials,
+        IReadOnlyList<string> asrContextTerms,
         CancellationToken cancellationToken)
     {
         _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _backendUri = backendUri;
         _authCredentials = authCredentials;
+        _asrContextTerms = asrContextTerms.ToArray();
         _direction = direction;
         _isRunning = true;
         _isStopping = false;
@@ -74,12 +93,14 @@ public sealed class SubtitleSessionCoordinator
             ["direction"] = direction.ToString(),
             ["auth_enabled"] = (authCredentials?.HasPassword == true).ToString(),
             ["auth_username"] = authCredentials?.Username,
+            ["hotword_count"] = _asrContextTerms.Count.ToString(),
+            ["hotword_chars"] = string.Join(' ', _asrContextTerms).Length.ToString(),
             ["audio_device_id"] = device.Id,
             ["audio_device_name"] = device.Name
         });
         _store.ResetDirection(direction);
         await _client.ConnectAsync(backendUri, authCredentials, _sessionCts.Token);
-        await _client.StartAsync(direction, [], _sessionCts.Token);
+        await _client.StartAsync(direction, _asrContextTerms, _sessionCts.Token);
         await _audio.StartAsync(device, _sessionCts.Token);
         StatusChanged?.Invoke(this, "Running");
     }
@@ -239,7 +260,7 @@ public sealed class SubtitleSessionCoordinator
 
             StatusChanged?.Invoke(this, "Reconnecting");
             await _client.ConnectAsync(_backendUri, _authCredentials, cancellationToken);
-            await _client.StartAsync(_direction, [], cancellationToken);
+            await _client.StartAsync(_direction, _asrContextTerms, cancellationToken);
             _backendSessionFaulted = false;
             StatusChanged?.Invoke(this, "Running");
         }

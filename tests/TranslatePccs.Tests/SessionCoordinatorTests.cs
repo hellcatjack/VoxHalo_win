@@ -26,6 +26,64 @@ public sealed class SessionCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAndReconnectUseTheSameImmutableHotwordSnapshot()
+    {
+        var client = new FakeVoxBridgeClient();
+        var audio = new FakeAudioCaptureService();
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            audio,
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var requestedTerms = new List<string> { "Elisha", "Qwen3-ASR" };
+
+        await coordinator.StartAsync(
+            new Uri("wss://example.test/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("loopback", "System Audio", true),
+            requestedTerms,
+            CancellationToken.None);
+        requestedTerms[0] = "mutated-after-start";
+        client.Raise(new VoxBridgeEvent
+        {
+            Type = VoxBridgeEventType.Error,
+            RawType = "error",
+            Message = "idle timeout"
+        });
+        client.Disconnect();
+
+        await audio.RaiseAsync([1, 2, 3, 4]);
+
+        client.StartedContextSnapshots.Should().HaveCount(2);
+        client.StartedContextSnapshots[0].Should().Equal("Elisha", "Qwen3-ASR");
+        client.StartedContextSnapshots[1].Should().Equal("Elisha", "Qwen3-ASR");
+    }
+
+    [Fact]
+    public async Task SessionDiagnosticsLogHotwordShapeWithoutContents()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var logger = new DiagnosticsLogger(Path.Combine(dir.FullName, "client.log"));
+        var coordinator = new SubtitleSessionCoordinator(
+            new FakeVoxBridgeClient(),
+            new FakeAudioCaptureService(),
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese),
+            logger);
+
+        await coordinator.StartAsync(
+            new Uri("wss://example.test/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("loopback", "System Audio", true),
+            ["private-hotword", "Qwen3-ASR"],
+            CancellationToken.None);
+
+        var log = File.ReadAllText(Path.Combine(dir.FullName, "client.log"));
+        log.Should().Contain("hotword_count");
+        log.Should().Contain("hotword_chars");
+        log.Should().NotContain("private-hotword");
+        log.Should().NotContain("Qwen3-ASR");
+    }
+
+    [Fact]
     public async Task StartResetsSubtitleStateToSelectedDirection()
     {
         var client = new FakeVoxBridgeClient();
@@ -344,6 +402,7 @@ public sealed class SessionCoordinatorTests
         public TranslationDirection? StartedDirection { get; private set; }
         public int ConnectCount { get; private set; }
         public int StartCount { get; private set; }
+        public List<string[]> StartedContextSnapshots { get; } = [];
         public int SentAudioFrames { get; private set; }
         public Func<Task>? OnFinishAsync { get; set; }
 
@@ -365,6 +424,7 @@ public sealed class SessionCoordinatorTests
         {
             StartCount++;
             StartedDirection = direction;
+            StartedContextSnapshots.Add(asrContextTerms.ToArray());
             return Task.CompletedTask;
         }
 
