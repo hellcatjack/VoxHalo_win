@@ -40,6 +40,9 @@ public sealed record VoxBridgeEvent
     public long? TimestampMs { get; init; }
     public bool? SliceCommit { get; init; }
     public bool? IsStable { get; init; }
+    public bool? AsrContextActive { get; init; }
+    public int? AsrContextTermCount { get; init; }
+    public int? AsrContextChars { get; init; }
     public VoxBridgeStability? Stability { get; init; }
 }
 

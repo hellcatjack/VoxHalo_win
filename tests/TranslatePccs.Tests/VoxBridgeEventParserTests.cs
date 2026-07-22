@@ -16,6 +16,24 @@ public sealed class VoxBridgeEventParserTests
     }
 
     [Fact]
+    public void ParsesStartedHotwordContextMetadata()
+    {
+        var parsed = VoxBridgeEventParser.Parse("""
+            {
+              "type":"started",
+              "asr_context_active":true,
+              "asr_context_term_count":2,
+              "asr_context_chars":17
+            }
+            """);
+
+        parsed.Type.Should().Be(VoxBridgeEventType.Started);
+        parsed.AsrContextActive.Should().BeTrue();
+        parsed.AsrContextTermCount.Should().Be(2);
+        parsed.AsrContextChars.Should().Be(17);
+    }
+
+    [Fact]
     public void ParsesSentenceTranslationEvent()
     {
         var parsed = VoxBridgeEventParser.Parse("""{"type":"sentence_translation","sentence_id":"abc-1","translation":"God is good","seq":5}""");

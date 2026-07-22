@@ -84,6 +84,79 @@ public sealed class SessionCoordinatorTests
     }
 
     [Fact]
+    public async Task StartedAcknowledgementReportsActiveHotwordCountWithoutBeingOverwritten()
+    {
+        var client = new FakeVoxBridgeClient();
+        client.OnStart = () => client.Raise(new VoxBridgeEvent
+        {
+            Type = VoxBridgeEventType.Started,
+            RawType = "started",
+            AsrContextActive = true,
+            AsrContextTermCount = 2,
+            AsrContextChars = 17
+        });
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            new FakeAudioCaptureService(),
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var statuses = new List<string>();
+        coordinator.StatusChanged += (_, status) => statuses.Add(status);
+
+        await coordinator.StartAsync(
+            new Uri("wss://example.test/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("loopback", "System Audio", true),
+            ["Elisha", "Qwen3-ASR"],
+            CancellationToken.None);
+
+        statuses.Last().Should().Be("Running · Hotwords: 2");
+    }
+
+    [Fact]
+    public async Task LegacyStartedAcknowledgementReportsUnconfirmedRequestedHotwords()
+    {
+        var client = new FakeVoxBridgeClient();
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            new FakeAudioCaptureService(),
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var statuses = new List<string>();
+        coordinator.StatusChanged += (_, status) => statuses.Add(status);
+
+        await coordinator.StartAsync(
+            new Uri("wss://example.test/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("loopback", "System Audio", true),
+            ["Elisha"],
+            CancellationToken.None);
+        client.Raise(new VoxBridgeEvent { Type = VoxBridgeEventType.Started, RawType = "started" });
+
+        statuses.Last().Should().Be("Running · Hotwords not confirmed");
+    }
+
+    [Fact]
+    public async Task LegacyStartedAcknowledgementKeepsPlainRunningForEmptyHotwords()
+    {
+        var client = new FakeVoxBridgeClient();
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            new FakeAudioCaptureService(),
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var statuses = new List<string>();
+        coordinator.StatusChanged += (_, status) => statuses.Add(status);
+
+        await coordinator.StartAsync(
+            new Uri("wss://example.test/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("loopback", "System Audio", true),
+            [],
+            CancellationToken.None);
+        client.Raise(new VoxBridgeEvent { Type = VoxBridgeEventType.Started, RawType = "started" });
+
+        statuses.Last().Should().Be("Running");
+    }
+
+    [Fact]
     public async Task StartResetsSubtitleStateToSelectedDirection()
     {
         var client = new FakeVoxBridgeClient();
@@ -405,6 +478,7 @@ public sealed class SessionCoordinatorTests
         public List<string[]> StartedContextSnapshots { get; } = [];
         public int SentAudioFrames { get; private set; }
         public Func<Task>? OnFinishAsync { get; set; }
+        public Action? OnStart { get; set; }
 
         public VoxBridgeAuthCredentials? ConnectedAuthCredentials { get; private set; }
 
@@ -425,6 +499,7 @@ public sealed class SessionCoordinatorTests
             StartCount++;
             StartedDirection = direction;
             StartedContextSnapshots.Add(asrContextTerms.ToArray());
+            OnStart?.Invoke();
             return Task.CompletedTask;
         }
 

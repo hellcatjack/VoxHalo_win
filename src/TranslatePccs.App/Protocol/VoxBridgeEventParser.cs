@@ -43,6 +43,9 @@ public static class VoxBridgeEventParser
             TimestampMs = ReadLong(root, "ts_ms"),
             SliceCommit = ReadBool(root, "slice_commit"),
             IsStable = ReadBool(root, "is_stable"),
+            AsrContextActive = ReadBool(root, "asr_context_active"),
+            AsrContextTermCount = ReadInt(root, "asr_context_term_count"),
+            AsrContextChars = ReadInt(root, "asr_context_chars"),
             Stability = ReadStability(root)
         };
     }

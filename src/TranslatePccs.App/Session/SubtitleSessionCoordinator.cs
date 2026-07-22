@@ -26,6 +26,7 @@ public sealed class SubtitleSessionCoordinator
     private bool _isRunning;
     private bool _isStopping;
     private bool _backendSessionFaulted;
+    private string _runningStatus = "Running";
     private long _audioFramesSent;
     private DateTimeOffset? _lastAudioFrameAt;
 
@@ -84,6 +85,7 @@ public sealed class SubtitleSessionCoordinator
         _isRunning = true;
         _isStopping = false;
         _backendSessionFaulted = false;
+        _runningStatus = "Running";
         _audioFramesSent = 0;
         _lastAudioFrameAt = null;
         _diagnostics?.Event("session_start", new Dictionary<string, string?>
@@ -102,7 +104,7 @@ public sealed class SubtitleSessionCoordinator
         await _client.ConnectAsync(backendUri, authCredentials, _sessionCts.Token);
         await _client.StartAsync(direction, _asrContextTerms, _sessionCts.Token);
         await _audio.StartAsync(device, _sessionCts.Token);
-        StatusChanged?.Invoke(this, "Running");
+        StatusChanged?.Invoke(this, _runningStatus);
     }
 
     public async Task StopAsync()
@@ -161,6 +163,12 @@ public sealed class SubtitleSessionCoordinator
             }
 
             StatusChanged?.Invoke(this, evt.Message);
+        }
+
+        if (evt.Type == VoxBridgeEventType.Started)
+        {
+            _runningStatus = FormatRunningStatus(evt);
+            StatusChanged?.Invoke(this, _runningStatus);
         }
 
         if (evt.Type is VoxBridgeEventType.Final or VoxBridgeEventType.Error)
@@ -259,10 +267,11 @@ public sealed class SubtitleSessionCoordinator
             }
 
             StatusChanged?.Invoke(this, "Reconnecting");
+            _runningStatus = "Running";
             await _client.ConnectAsync(_backendUri, _authCredentials, cancellationToken);
             await _client.StartAsync(_direction, _asrContextTerms, cancellationToken);
             _backendSessionFaulted = false;
-            StatusChanged?.Invoke(this, "Running");
+            StatusChanged?.Invoke(this, _runningStatus);
         }
         finally
         {
@@ -292,6 +301,9 @@ public sealed class SubtitleSessionCoordinator
             ["translation_length"] = LengthOf(evt.Translation),
             ["is_stable"] = evt.IsStable?.ToString(),
             ["slice_commit"] = evt.SliceCommit?.ToString(),
+            ["asr_context_active"] = evt.AsrContextActive?.ToString(),
+            ["asr_context_term_count"] = evt.AsrContextTermCount?.ToString(),
+            ["asr_context_chars"] = evt.AsrContextChars?.ToString(),
             ["stability_is_stable"] = evt.Stability?.IsStable?.ToString(),
             ["stability_phase"] = evt.Stability?.Phase,
             ["stability_reason"] = evt.Stability?.Reason,
@@ -317,4 +329,21 @@ public sealed class SubtitleSessionCoordinator
     private static bool IsRecoverableConnectionFault(string status) =>
         status.Equals("Disconnected", StringComparison.OrdinalIgnoreCase) ||
         status.StartsWith("Receive error:", StringComparison.OrdinalIgnoreCase);
+
+    private string FormatRunningStatus(VoxBridgeEvent evt)
+    {
+        if (_asrContextTerms.Count == 0)
+        {
+            return "Running";
+        }
+
+        if (evt.AsrContextActive is null && evt.AsrContextTermCount is null)
+        {
+            return "Running · Hotwords not confirmed";
+        }
+
+        var activeCount = evt.AsrContextTermCount
+            ?? (evt.AsrContextActive == true ? _asrContextTerms.Count : 0);
+        return $"Running · Hotwords: {activeCount}";
+    }
 }
