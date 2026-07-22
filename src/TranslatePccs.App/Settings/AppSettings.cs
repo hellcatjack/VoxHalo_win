@@ -18,7 +18,8 @@ public sealed record AppSettings(
     double RecognitionSubtitleAreaHeight = 96,
     double RecognitionSubtitleFontSize = 24,
     double RecognitionSubtitleBottomOffset = 0,
-    string RecognitionSubtitleColor = "#F4F4F4")
+    string RecognitionSubtitleColor = "#F4F4F4",
+    string AsrContextTermsText = "")
 {
     public const string PublicBackendUrl = "wss://ushome.amycat.com:18024/ws";
     public const string LegacyInternalBackendUrl = "ws://192.168.1.31:8024/ws";
@@ -59,7 +60,8 @@ public sealed record AppSettings(
         DefaultRecognitionSubtitleAreaHeight,
         DefaultRecognitionSubtitleFontSize,
         DefaultRecognitionSubtitleBottomOffset,
-        DefaultRecognitionSubtitleColor);
+        DefaultRecognitionSubtitleColor,
+        "");
 
     public static double NormalizeTopTranslationAreaHeight(double value) =>
         NormalizeNumber(value, DefaultTopTranslationAreaHeight, MinTopTranslationAreaHeight, MaxTopTranslationAreaHeight);
@@ -97,6 +99,8 @@ public sealed record AppSettings(
 
     public static string NormalizeAuthUsername(string? value) =>
         string.IsNullOrWhiteSpace(value) ? DefaultAuthUsername : value.Trim();
+
+    public static string NormalizeAsrContextTermsText(string? value) => value ?? "";
 
     public static double CalculateTopTranslationLineHeight(double fontSize) =>
         Math.Round(NormalizeTopTranslationFontSize(fontSize) * 1.22);

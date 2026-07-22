@@ -291,6 +291,76 @@ public sealed class OperatorViewModelTests
         saved.RecognitionSubtitleColor.Should().Be("#8FE8FF");
     }
 
+    [Fact]
+    public void LoadsAndAutomaticallyPersistsRawHotwordInput()
+    {
+        var audio = new FakeAudioCaptureService();
+        var coordinator = new SubtitleSessionCoordinator(
+            new FakeVoxBridgeClient(),
+            audio,
+            new SubtitleStateStore(TranslationDirection.ChineseToEnglish));
+        var dir = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(dir.FullName, "settings.json");
+        var settings = new SettingsStore(path);
+        settings.Save(AppSettings.Defaults with { AsrContextTermsText = "Elisha\r\nQwen3-ASR" });
+
+        var viewModel = new OperatorViewModel(coordinator, settings, audio, new MonitorService());
+        viewModel.HotwordsText.Should().Be("Elisha\r\nQwen3-ASR");
+
+        viewModel.HotwordsText = "U.S.，Elisha";
+
+        settings.Load().AsrContextTermsText.Should().Be("U.S.，Elisha");
+    }
+
+    [Fact]
+    public async Task StartParsesAndPassesHotwordsInOperatorOrder()
+    {
+        var audio = new FakeAudioCaptureService();
+        var client = new FakeVoxBridgeClient();
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            audio,
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var dir = Directory.CreateTempSubdirectory();
+        var settings = new SettingsStore(Path.Combine(dir.FullName, "settings.json"));
+        var viewModel = new OperatorViewModel(coordinator, settings, audio, new MonitorService())
+        {
+            BackendUrl = "wss://example.test/ws",
+            HotwordsText = "Elisha, Qwen3-ASR elisha"
+        };
+
+        viewModel.StartCommand.Execute(null);
+        await WaitUntilAsync(() => client.StartedContextTerms is not null);
+
+        client.StartedContextTerms.Should().Equal("Elisha", "Qwen3-ASR");
+    }
+
+    [Fact]
+    public async Task InvalidHotwordInputBlocksConnectionAndRemainsEditable()
+    {
+        var audio = new FakeAudioCaptureService();
+        var client = new FakeVoxBridgeClient();
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            audio,
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var dir = Directory.CreateTempSubdirectory();
+        var settings = new SettingsStore(Path.Combine(dir.FullName, "settings.json"));
+        var viewModel = new OperatorViewModel(coordinator, settings, audio, new MonitorService())
+        {
+            BackendUrl = "wss://example.test/ws",
+            HotwordsText = "not-a-term!"
+        };
+
+        viewModel.StartCommand.Execute(null);
+        await WaitUntilAsync(() => viewModel.Status.Contains("punctuation", StringComparison.OrdinalIgnoreCase));
+
+        client.ConnectCount.Should().Be(0);
+        viewModel.IsRunning.Should().BeFalse();
+        viewModel.CanEditSessionSettings.Should().BeTrue();
+        viewModel.HotwordsText.Should().Be("not-a-term!");
+    }
+
     private sealed class FakeAudioCaptureService : IAudioCaptureService
     {
         public event EventHandler<byte[]>? PcmFrameReady
@@ -343,10 +413,15 @@ public sealed class OperatorViewModelTests
 
         public VoxBridgeAuthCredentials? ConnectedAuthCredentials { get; private set; }
 
+        public int ConnectCount { get; private set; }
+
+        public string[]? StartedContextTerms { get; private set; }
+
         public Exception? ConnectException { get; set; }
 
         public Task ConnectAsync(Uri uri, VoxBridgeAuthCredentials? authCredentials, CancellationToken cancellationToken)
         {
+            ConnectCount++;
             if (ConnectException is not null)
             {
                 return Task.FromException(ConnectException);
@@ -359,7 +434,11 @@ public sealed class OperatorViewModelTests
         public Task StartAsync(
             TranslationDirection direction,
             IReadOnlyList<string> asrContextTerms,
-            CancellationToken cancellationToken) => Task.CompletedTask;
+            CancellationToken cancellationToken)
+        {
+            StartedContextTerms = asrContextTerms.ToArray();
+            return Task.CompletedTask;
+        }
 
         public Task SetTranslationDirectionAsync(TranslationDirection direction, CancellationToken cancellationToken) => Task.CompletedTask;
 

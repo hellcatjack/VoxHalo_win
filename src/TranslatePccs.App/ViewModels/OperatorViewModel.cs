@@ -27,6 +27,7 @@ public sealed class OperatorViewModel : INotifyPropertyChanged
     private readonly SettingsStore _settingsStore;
     private bool _isRunning;
     private string _status = "Ready";
+    private string _hotwordsText;
     private DisplayMode _selectedDisplayMode;
     private MonitorInfo? _selectedMonitor;
     private double _topTranslationAreaHeight;
@@ -48,6 +49,7 @@ public sealed class OperatorViewModel : INotifyPropertyChanged
         _settingsStore = settingsStore;
         var settings = settingsStore.Load();
         BackendUrl = settings.BackendUrl;
+        _hotwordsText = AppSettings.NormalizeAsrContextTermsText(settings.AsrContextTermsText);
         AuthUsername = FirstNonBlank(Environment.GetEnvironmentVariable("VOXBRIDGE_AUTH_USERNAME"), settings.AuthUsername);
         AuthPassword = FirstNonBlank(Environment.GetEnvironmentVariable("VOXBRIDGE_AUTH_PASSWORD"));
         SelectedDirection = settings.Direction;
@@ -103,6 +105,23 @@ public sealed class OperatorViewModel : INotifyPropertyChanged
     public string AuthUsername { get; set; }
 
     public string AuthPassword { get; set; }
+
+    public string HotwordsText
+    {
+        get => _hotwordsText;
+        set
+        {
+            var normalized = AppSettings.NormalizeAsrContextTermsText(value);
+            if (_hotwordsText == normalized)
+            {
+                return;
+            }
+
+            _hotwordsText = normalized;
+            OnPropertyChanged();
+            SaveCurrentSettings();
+        }
+    }
 
     public TranslationDirection SelectedDirection { get; set; }
 
@@ -307,6 +326,17 @@ public sealed class OperatorViewModel : INotifyPropertyChanged
             return;
         }
 
+        IReadOnlyList<string> asrContextTerms;
+        try
+        {
+            asrContextTerms = AsrContextTermsParser.Parse(HotwordsText);
+        }
+        catch (ArgumentException ex)
+        {
+            Status = ex.Message;
+            return;
+        }
+
         IsRunning = true;
         RaiseCommandStates();
         try
@@ -316,6 +346,7 @@ public sealed class OperatorViewModel : INotifyPropertyChanged
                 SelectedDirection,
                 SelectedAudioDevice,
                 VoxBridgeAuthCredentials.CreateOrNull(AuthUsername, AuthPassword),
+                asrContextTerms,
                 CancellationToken.None);
             SaveCurrentSettings();
         }
@@ -361,7 +392,8 @@ public sealed class OperatorViewModel : INotifyPropertyChanged
             RecognitionSubtitleAreaHeight,
             RecognitionSubtitleFontSize,
             RecognitionSubtitleBottomOffset,
-            SelectedRecognitionSubtitleColorOption.HexColor));
+            SelectedRecognitionSubtitleColorOption.HexColor,
+            HotwordsText));
     }
 
     private async Task StopAfterFailedStartAsync()

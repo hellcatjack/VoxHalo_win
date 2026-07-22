@@ -216,7 +216,8 @@ public sealed class SettingsStore
             RecognitionSubtitleBottomOffset = AppSettings.NormalizeRecognitionSubtitleBottomOffset(settings.RecognitionSubtitleBottomOffset),
             RecognitionSubtitleColor = AppSettings.NormalizeRecognitionSubtitleColor(settings.RecognitionSubtitleColor),
             AuthUsername = AppSettings.NormalizeAuthUsername(settings.AuthUsername),
-            AuthPassword = settings.AuthPassword ?? ""
+            AuthPassword = settings.AuthPassword ?? "",
+            AsrContextTermsText = AppSettings.NormalizeAsrContextTermsText(settings.AsrContextTermsText)
         };
 
         if (string.Equals(settings.BackendUrl, AppSettings.LegacyInternalBackendUrl, StringComparison.OrdinalIgnoreCase))

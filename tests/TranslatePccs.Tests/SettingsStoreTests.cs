@@ -28,6 +28,22 @@ public sealed class SettingsStoreTests
         settings.RecognitionSubtitleColor.Should().Be(AppSettings.DefaultRecognitionSubtitleColor);
         settings.AuthUsername.Should().Be(AppSettings.DefaultAuthUsername);
         settings.AuthPassword.Should().Be("");
+        settings.AsrContextTermsText.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SavesAndLoadsRawHotwordInput()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(dir.FullName, "settings.json");
+        var store = new SettingsStore(path);
+        var raw = "Elisha,\r\nQwen3-ASR，U.S.";
+
+        store.Save(AppSettings.Defaults with { AsrContextTermsText = raw });
+
+        store.Load().AsrContextTermsText.Should().Be(raw);
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        document.RootElement.GetProperty(nameof(AppSettings.AsrContextTermsText)).GetString().Should().Be(raw);
     }
 
     [Fact]
@@ -294,6 +310,7 @@ public sealed class SettingsStoreTests
         settings.RecognitionSubtitleColor.Should().Be(AppSettings.DefaultRecognitionSubtitleColor);
         settings.AuthUsername.Should().Be(AppSettings.DefaultAuthUsername);
         settings.AuthPassword.Should().Be("");
+        settings.AsrContextTermsText.Should().BeEmpty();
     }
 
     [Fact]
