@@ -32,7 +32,7 @@ dotnet run --project .\src\TranslatePccs.App\TranslatePccs.App.csproj
 
 认证密码不写入 `%APPDATA%\TranslatePccs\settings.json`。优先在界面中输入；也可通过 `VOXBRIDGE_AUTH_PASSWORD` 提供，但该值在清除前会同时存在于启动应用的 shell 环境和应用进程中。不要提交 `artifacts/`、浏览器 profile、日志、转录、媒体或本地环境文件。
 
-热词会自动以原始文本保存在本机 `settings.json`，并在每次启动或重建后端会话时发送给所选 VoxBridge 后端。热词可能包含姓名或内部术语，分享设置文件前应先检查；客户端诊断日志只记录热词数量、字符数和启用状态，不记录热词正文。
+热词会自动以原始文本保存在本机 `settings.json`，并在每次启动或重建后端会话时发送给所选 VoxBridge 后端。热词可能包含姓名或内部术语，分享设置文件前应先检查；客户端不会把热词配置数组写入诊断日志，只记录数量、字符数和启用状态。若显式启用字幕正文诊断，识别正文仍可能自然包含同样的词。
 
 诊断日志默认关闭；即使启用，字幕正文也默认脱敏。`TRANSLATEPCCS_DIAGNOSTIC_TRANSCRIPTS=1` 会允许日志记录识别和翻译正文，只应在受控环境中短期开启。
 

@@ -35,7 +35,7 @@ IP 地址和域名属于连接配置，不按隐私字段脱敏。
 
 默认路径：`%LOCALAPPDATA%\TranslatePccs\client.log`。
 
-诊断日志只有在 `TRANSLATEPCCS_DIAGNOSTICS=1` 时创建。密码、Cookie、Authorization、认证用户名、音频设备名称和设备 ID 始终写为 `<redacted>`。字幕正文默认也写为 `<redacted>`。热词正文在任何诊断模式下都不写入日志；日志只包含热词数量、连接后字符数和后端确认的启用状态。
+诊断日志只有在 `TRANSLATEPCCS_DIAGNOSTICS=1` 时创建。密码、Cookie、Authorization、认证用户名、音频设备名称和设备 ID 始终写为 `<redacted>`。字幕正文默认也写为 `<redacted>`。客户端不会从热词配置或确认事件写入术语数组；相关日志只包含热词数量、连接后字符数和后端确认的启用状态。若显式启用字幕正文诊断，识别或翻译正文可能自然包含与某个热词相同的文本。
 
 开启 `TRANSLATEPCCS_DIAGNOSTIC_TRANSCRIPTS=1` 后，识别和翻译正文可能包含会议、讲道或对话中的私人信息。仅在受控测试中短期开启，完成诊断后安全删除日志。
 

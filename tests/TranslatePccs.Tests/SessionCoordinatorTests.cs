@@ -73,14 +73,15 @@ public sealed class SessionCoordinatorTests
             new Uri("wss://example.test/ws"),
             TranslationDirection.EnglishToChinese,
             new AudioDeviceInfo("loopback", "System Audio", true),
-            ["private-hotword", "Qwen3-ASR"],
+            ["private-hotword", "𠮷"],
             CancellationToken.None);
 
         var log = File.ReadAllText(Path.Combine(dir.FullName, "client.log"));
         log.Should().Contain("hotword_count");
         log.Should().Contain("hotword_chars");
+        log.Should().Contain("\"hotword_chars\":\"17\"");
         log.Should().NotContain("private-hotword");
-        log.Should().NotContain("Qwen3-ASR");
+        log.Should().NotContain("𠮷");
     }
 
     [Fact]
@@ -154,6 +155,80 @@ public sealed class SessionCoordinatorTests
         client.Raise(new VoxBridgeEvent { Type = VoxBridgeEventType.Started, RawType = "started" });
 
         statuses.Last().Should().Be("Running");
+    }
+
+    [Fact]
+    public async Task BackendStartRejectionDoesNotStartAudioOrGetOverwrittenByRunning()
+    {
+        var client = new FakeVoxBridgeClient();
+        var rejection = "ASR context accepts at most 160 characters";
+        client.OnStart = () => client.Raise(new VoxBridgeEvent
+        {
+            Type = VoxBridgeEventType.Error,
+            RawType = "error",
+            Message = rejection
+        });
+        var audio = new FakeAudioCaptureService();
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            audio,
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var statuses = new List<string>();
+        coordinator.StatusChanged += (_, status) => statuses.Add(status);
+
+        var act = async () => await coordinator.StartAsync(
+            new Uri("wss://example.test/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("loopback", "System Audio", true),
+            ["Elisha"],
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{rejection}*");
+        audio.StartedDevice.Should().BeNull();
+        statuses.Last().Should().Be(rejection);
+    }
+
+    [Fact]
+    public async Task BackendRejectionDuringAudioStartupStopsAudioAndRemainsTheFinalStatus()
+    {
+        var client = new FakeVoxBridgeClient();
+        var audioStartEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseAudioStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var audio = new FakeAudioCaptureService
+        {
+            OnStartAsync = async () =>
+            {
+                audioStartEntered.SetResult();
+                await releaseAudioStart.Task;
+            }
+        };
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            audio,
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var statuses = new List<string>();
+        coordinator.StatusChanged += (_, status) => statuses.Add(status);
+        var rejection = "ASR context rejected during startup";
+
+        var startTask = coordinator.StartAsync(
+            new Uri("wss://example.test/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("loopback", "System Audio", true),
+            ["Elisha"],
+            CancellationToken.None);
+        await audioStartEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        client.Raise(new VoxBridgeEvent
+        {
+            Type = VoxBridgeEventType.Error,
+            RawType = "error",
+            Message = rejection
+        });
+        releaseAudioStart.SetResult();
+
+        var act = async () => await startTask;
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{rejection}*");
+        audio.StopCount.Should().Be(1);
+        statuses.Last().Should().Be(rejection);
     }
 
     [Fact]
@@ -562,15 +637,24 @@ public sealed class SessionCoordinatorTests
     {
         public event EventHandler<byte[]>? PcmFrameReady;
         public AudioDeviceInfo? StartedDevice { get; private set; }
+        public int StopCount { get; private set; }
+        public Func<Task>? OnStartAsync { get; set; }
         public IReadOnlyList<AudioDeviceInfo> EnumerateInputDevices() => [];
 
-        public Task StartAsync(AudioDeviceInfo device, CancellationToken cancellationToken)
+        public async Task StartAsync(AudioDeviceInfo device, CancellationToken cancellationToken)
         {
             StartedDevice = device;
-            return Task.CompletedTask;
+            if (OnStartAsync is not null)
+            {
+                await OnStartAsync();
+            }
         }
 
-        public Task StopAsync() => Task.CompletedTask;
+        public Task StopAsync()
+        {
+            StopCount++;
+            return Task.CompletedTask;
+        }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 

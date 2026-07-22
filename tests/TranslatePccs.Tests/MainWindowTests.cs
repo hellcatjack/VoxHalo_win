@@ -109,6 +109,42 @@ public sealed class MainWindowTests
     }
 
     [Fact]
+    public void MainWindowFlushesPendingHotwordTextBeforeStartingTheSession()
+    {
+        RunOnSta(() =>
+        {
+            var audio = new FakeAudioCaptureService();
+            var client = new FakeVoxBridgeClient();
+            var coordinator = new SubtitleSessionCoordinator(
+                client,
+                audio,
+                new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+            var settingsPath = Path.Combine(Directory.CreateTempSubdirectory().FullName, "settings.json");
+            var viewModel = new OperatorViewModel(coordinator, new SettingsStore(settingsPath), audio, new MonitorService());
+            var subtitleWindow = new SubtitleWindow(new SubtitleViewModel());
+            var mainWindow = new MainWindow(viewModel, subtitleWindow);
+            try
+            {
+                mainWindow.ShowActivated = false;
+                mainWindow.Show();
+                var editor = mainWindow.FindName("HotwordsTextBox").Should().BeOfType<TextBox>().Subject;
+                var startButton = mainWindow.FindName("StartButton").Should().BeOfType<Button>().Subject;
+                editor.SetCurrentValue(TextBox.TextProperty, "Node.js Qwen3-ASR");
+
+                startButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                viewModel.StartCommand.Execute(null);
+
+                client.StartedContextTerms.Should().Equal("Node.js", "Qwen3-ASR");
+            }
+            finally
+            {
+                mainWindow.Close();
+                subtitleWindow.Close();
+            }
+        });
+    }
+
+    [Fact]
     public void ChangingSelectedMonitorMovesVisibleSubtitleWindowImmediately()
     {
         RunOnSta(() =>
@@ -275,12 +311,18 @@ public sealed class MainWindowTests
 
         public bool IsConnected => false;
 
+        public string[]? StartedContextTerms { get; private set; }
+
         public Task ConnectAsync(Uri uri, VoxBridgeAuthCredentials? authCredentials, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task StartAsync(
             TranslationDirection direction,
             IReadOnlyList<string> asrContextTerms,
-            CancellationToken cancellationToken) => Task.CompletedTask;
+            CancellationToken cancellationToken)
+        {
+            StartedContextTerms = asrContextTerms.ToArray();
+            return Task.CompletedTask;
+        }
 
         public Task SetTranslationDirectionAsync(TranslationDirection direction, CancellationToken cancellationToken) => Task.CompletedTask;
 

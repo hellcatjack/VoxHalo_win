@@ -81,6 +81,6 @@ Manual foreground verification:
 - With diagnostics enabled and transcript diagnostics disabled, confirm transcript fields are `<redacted>`.
 - With diagnostics enabled, confirm authentication username, audio device name, audio device ID, passwords, cookies, and Authorization values remain `<redacted>`.
 - With transcript diagnostics explicitly enabled, confirm only transcript fields become visible; authentication and operator/device metadata remain `<redacted>`.
-- With either transcript setting, confirm hotword values never appear in `client.log`; only count, character length, active state, and acknowledged count may appear.
+- With either transcript setting, confirm the configured hotword array and backend error-message text never appear as diagnostic fields; only count, character length, active state, acknowledged count, and error-message length may appear. With transcript diagnostics enabled, recognized/translated text may naturally contain the same words.
 - Before sharing `%APPDATA%\TranslatePccs\settings.json`, confirm `AsrContextTermsText` contains no identifying names or internal terminology.
 - Delete privacy-test logs and copied settings files after verification.

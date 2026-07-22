@@ -47,7 +47,7 @@ public static class AsrContextTermsParser
             }
         }
 
-        if (string.Join(' ', terms).Length > MaxJoinedChars)
+        if (CountJoinedCharacters(terms) > MaxJoinedChars)
         {
             throw new ArgumentException(
                 $"Hotwords are limited to {MaxJoinedChars} joined characters.",
@@ -55,6 +55,17 @@ public static class AsrContextTermsParser
         }
 
         return terms.ToArray();
+    }
+
+    public static int CountJoinedCharacters(IReadOnlyList<string> terms)
+    {
+        var count = Math.Max(0, terms.Count - 1);
+        foreach (var term in terms)
+        {
+            count += term.EnumerateRunes().Count();
+        }
+
+        return count;
     }
 
     private static IEnumerable<string> SplitTerms(string raw)

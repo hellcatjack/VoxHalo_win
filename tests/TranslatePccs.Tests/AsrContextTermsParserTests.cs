@@ -78,4 +78,15 @@ public sealed class AsrContextTermsParserTests
         act.Should().Throw<ArgumentException>()
             .WithMessage("*160*");
     }
+
+    [Fact]
+    public void CharacterLimitCountsUnicodeScalarValuesLikeTheBackend()
+    {
+        var exactlyAtLimit = string.Concat(Enumerable.Repeat("𠮷", 160));
+        var overLimit = exactlyAtLimit + "𠮷";
+
+        AsrContextTermsParser.Parse(exactlyAtLimit).Should().Equal(exactlyAtLimit);
+        var act = () => AsrContextTermsParser.Parse(overLimit);
+        act.Should().Throw<ArgumentException>().WithMessage("*160*");
+    }
 }

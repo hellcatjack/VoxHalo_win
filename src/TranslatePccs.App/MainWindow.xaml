@@ -655,7 +655,9 @@
               HorizontalAlignment="Stretch"
               Margin="0,18,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="Start"
+                <Button x:Name="StartButton"
+                        Content="Start"
+                        Click="OnStartButtonClick"
                         Command="{Binding StartCommand}"
                         Style="{StaticResource PrimaryOperatorButtonStyle}"
                         Margin="0,0,10,0"/>

@@ -259,6 +259,34 @@ public sealed class OperatorViewModelTests
     }
 
     [Fact]
+    public async Task BackendStartRejectionCleansUpWithoutWaitingForFinal()
+    {
+        var audio = new FakeAudioCaptureService();
+        var client = new FakeVoxBridgeClient
+        {
+            StartErrorMessage = "ASR context accepts at most 160 characters"
+        };
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            audio,
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+        var dir = Directory.CreateTempSubdirectory();
+        var settings = new SettingsStore(Path.Combine(dir.FullName, "settings.json"));
+        var viewModel = new OperatorViewModel(coordinator, settings, audio, new MonitorService())
+        {
+            BackendUrl = "wss://example.test/ws",
+            HotwordsText = "Elisha"
+        };
+
+        viewModel.StartCommand.Execute(null);
+        await WaitUntilAsync(() => !viewModel.IsRunning && viewModel.Status.StartsWith("Start failed:"));
+
+        client.FinishCount.Should().Be(0);
+        viewModel.Status.Should().Contain("ASR context accepts at most 160 characters");
+        viewModel.CanEditSessionSettings.Should().BeTrue();
+    }
+
+    [Fact]
     public void ChangingSubtitleLayoutSettingsPersistsThem()
     {
         var audio = new FakeAudioCaptureService();
@@ -397,11 +425,7 @@ public sealed class OperatorViewModelTests
 
     private sealed class FakeVoxBridgeClient : IVoxBridgeClient
     {
-        public event EventHandler<VoxBridgeEvent>? EventReceived
-        {
-            add { }
-            remove { }
-        }
+        public event EventHandler<VoxBridgeEvent>? EventReceived;
 
         public event EventHandler<string>? StatusChanged
         {
@@ -409,15 +433,19 @@ public sealed class OperatorViewModelTests
             remove { }
         }
 
-        public bool IsConnected => false;
+        public bool IsConnected { get; private set; }
 
         public VoxBridgeAuthCredentials? ConnectedAuthCredentials { get; private set; }
 
         public int ConnectCount { get; private set; }
 
+        public int FinishCount { get; private set; }
+
         public string[]? StartedContextTerms { get; private set; }
 
         public Exception? ConnectException { get; set; }
+
+        public string? StartErrorMessage { get; set; }
 
         public Task ConnectAsync(Uri uri, VoxBridgeAuthCredentials? authCredentials, CancellationToken cancellationToken)
         {
@@ -428,6 +456,7 @@ public sealed class OperatorViewModelTests
             }
 
             ConnectedAuthCredentials = authCredentials;
+            IsConnected = true;
             return Task.CompletedTask;
         }
 
@@ -437,6 +466,16 @@ public sealed class OperatorViewModelTests
             CancellationToken cancellationToken)
         {
             StartedContextTerms = asrContextTerms.ToArray();
+            if (!string.IsNullOrWhiteSpace(StartErrorMessage))
+            {
+                EventReceived?.Invoke(this, new VoxBridgeEvent
+                {
+                    Type = VoxBridgeEventType.Error,
+                    RawType = "error",
+                    Message = StartErrorMessage
+                });
+            }
+
             return Task.CompletedTask;
         }
 
@@ -444,7 +483,11 @@ public sealed class OperatorViewModelTests
 
         public Task SendAudioFrameAsync(byte[] pcm16Frame, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task FinishAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task FinishAsync(CancellationToken cancellationToken)
+        {
+            FinishCount++;
+            return Task.CompletedTask;
+        }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

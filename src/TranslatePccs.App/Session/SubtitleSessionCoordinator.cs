@@ -17,6 +17,7 @@ public sealed class SubtitleSessionCoordinator
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _reconnectGate = new(1, 1);
     private readonly SemaphoreSlim _stopGate = new(1, 1);
+    private readonly object _backendStateGate = new();
     private CancellationTokenSource? _sessionCts;
     private TaskCompletionSource? _finalEvent;
     private Uri? _backendUri;
@@ -26,6 +27,7 @@ public sealed class SubtitleSessionCoordinator
     private bool _isRunning;
     private bool _isStopping;
     private bool _backendSessionFaulted;
+    private string? _backendSessionErrorMessage;
     private string _runningStatus = "Running";
     private long _audioFramesSent;
     private DateTimeOffset? _lastAudioFrameAt;
@@ -84,7 +86,7 @@ public sealed class SubtitleSessionCoordinator
         _direction = direction;
         _isRunning = true;
         _isStopping = false;
-        _backendSessionFaulted = false;
+        ResetBackendSessionFault();
         _runningStatus = "Running";
         _audioFramesSent = 0;
         _lastAudioFrameAt = null;
@@ -96,15 +98,24 @@ public sealed class SubtitleSessionCoordinator
             ["auth_enabled"] = (authCredentials?.HasPassword == true).ToString(),
             ["auth_username"] = authCredentials?.Username,
             ["hotword_count"] = _asrContextTerms.Count.ToString(),
-            ["hotword_chars"] = string.Join(' ', _asrContextTerms).Length.ToString(),
+            ["hotword_chars"] = AsrContextTermsParser.CountJoinedCharacters(_asrContextTerms).ToString(),
             ["audio_device_id"] = device.Id,
             ["audio_device_name"] = device.Name
         });
         _store.ResetDirection(direction);
         await _client.ConnectAsync(backendUri, authCredentials, _sessionCts.Token);
         await _client.StartAsync(direction, _asrContextTerms, _sessionCts.Token);
+        ThrowIfBackendSessionFaulted();
         await _audio.StartAsync(device, _sessionCts.Token);
-        StatusChanged?.Invoke(this, _runningStatus);
+        try
+        {
+            PublishRunningStatusOrThrow();
+        }
+        catch
+        {
+            await _audio.StopAsync();
+            throw;
+        }
     }
 
     public async Task StopAsync()
@@ -121,7 +132,7 @@ public sealed class SubtitleSessionCoordinator
             _isStopping = true;
             _isRunning = false;
             await _audio.StopAsync();
-            if (_client.IsConnected)
+            if (_client.IsConnected && !IsBackendSessionFaulted())
             {
                 StatusChanged?.Invoke(this, "Finishing");
                 finalEvent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -135,7 +146,7 @@ public sealed class SubtitleSessionCoordinator
             }
 
             _sessionCts?.Cancel();
-            _backendSessionFaulted = false;
+            ResetBackendSessionFault();
             StatusChanged?.Invoke(this, "Stopped");
         }
         finally
@@ -155,14 +166,23 @@ public sealed class SubtitleSessionCoordinator
         LogBackendEvent(evt);
         var display = _store.Apply(evt);
         SubtitleChanged?.Invoke(this, display);
-        if (evt.Type == VoxBridgeEventType.Error && !string.IsNullOrWhiteSpace(evt.Message))
+        if (evt.Type == VoxBridgeEventType.Error)
         {
-            if (_isRunning && !_isStopping)
+            lock (_backendStateGate)
             {
-                _backendSessionFaulted = true;
-            }
+                if (_isRunning && !_isStopping)
+                {
+                    _backendSessionFaulted = true;
+                    _backendSessionErrorMessage = string.IsNullOrWhiteSpace(evt.Message)
+                        ? "Backend rejected the session start."
+                        : evt.Message;
+                }
 
-            StatusChanged?.Invoke(this, evt.Message);
+                if (!string.IsNullOrWhiteSpace(evt.Message))
+                {
+                    StatusChanged?.Invoke(this, evt.Message);
+                }
+            }
         }
 
         if (evt.Type == VoxBridgeEventType.Started)
@@ -179,12 +199,16 @@ public sealed class SubtitleSessionCoordinator
 
     private void OnClientStatusChanged(object? sender, string status)
     {
-        if (_isRunning && !_isStopping && IsRecoverableConnectionFault(status))
+        lock (_backendStateGate)
         {
-            _backendSessionFaulted = true;
-        }
+            if (_isRunning && !_isStopping && IsRecoverableConnectionFault(status))
+            {
+                _backendSessionFaulted = true;
+                _backendSessionErrorMessage = status;
+            }
 
-        StatusChanged?.Invoke(this, status);
+            StatusChanged?.Invoke(this, status);
+        }
     }
 
     private async void OnPcmFrameReady(object? sender, byte[] frame)
@@ -268,10 +292,10 @@ public sealed class SubtitleSessionCoordinator
 
             StatusChanged?.Invoke(this, "Reconnecting");
             _runningStatus = "Running";
+            ResetBackendSessionFault();
             await _client.ConnectAsync(_backendUri, _authCredentials, cancellationToken);
             await _client.StartAsync(_direction, _asrContextTerms, cancellationToken);
-            _backendSessionFaulted = false;
-            StatusChanged?.Invoke(this, _runningStatus);
+            PublishRunningStatusOrThrow();
         }
         finally
         {
@@ -345,5 +369,48 @@ public sealed class SubtitleSessionCoordinator
         var activeCount = evt.AsrContextTermCount
             ?? (evt.AsrContextActive == true ? _asrContextTerms.Count : 0);
         return $"Running · Hotwords: {activeCount}";
+    }
+
+    private void ThrowIfBackendSessionFaulted()
+    {
+        lock (_backendStateGate)
+        {
+            ThrowIfBackendSessionFaultedUnsafe();
+        }
+    }
+
+    private void PublishRunningStatusOrThrow()
+    {
+        lock (_backendStateGate)
+        {
+            ThrowIfBackendSessionFaultedUnsafe();
+            StatusChanged?.Invoke(this, _runningStatus);
+        }
+    }
+
+    private void ThrowIfBackendSessionFaultedUnsafe()
+    {
+        if (_backendSessionFaulted)
+        {
+            throw new InvalidOperationException(
+                _backendSessionErrorMessage ?? "Backend rejected the session start.");
+        }
+    }
+
+    private bool IsBackendSessionFaulted()
+    {
+        lock (_backendStateGate)
+        {
+            return _backendSessionFaulted;
+        }
+    }
+
+    private void ResetBackendSessionFault()
+    {
+        lock (_backendStateGate)
+        {
+            _backendSessionFaulted = false;
+            _backendSessionErrorMessage = null;
+        }
     }
 }

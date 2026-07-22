@@ -119,4 +119,9 @@ public partial class MainWindow : Window
     {
         _viewModel.AuthPassword = AuthPasswordBox.Password;
     }
+
+    private void OnStartButtonClick(object sender, RoutedEventArgs e)
+    {
+        HotwordsTextBox.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
+    }
 }
