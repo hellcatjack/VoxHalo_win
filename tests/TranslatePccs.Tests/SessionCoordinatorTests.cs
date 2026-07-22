@@ -253,6 +253,35 @@ public sealed class SessionCoordinatorTests
     }
 
     [Fact]
+    public void BackendErrorMessagesAreLoggedByLengthWithoutPotentialHotwordContents()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var logger = new DiagnosticsLogger(
+            Path.Combine(dir.FullName, "client.log"),
+            includeTranscriptText: true);
+        var client = new FakeVoxBridgeClient();
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            new FakeAudioCaptureService(),
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese),
+            logger);
+        var message = "Context rejected for private-hotword";
+
+        client.Raise(new VoxBridgeEvent
+        {
+            Type = VoxBridgeEventType.Error,
+            RawType = "error",
+            Message = message
+        });
+
+        var log = File.ReadAllText(Path.Combine(dir.FullName, "client.log"));
+        log.Should().Contain("message_length");
+        log.Should().Contain(message.Length.ToString());
+        log.Should().NotContain(message);
+        log.Should().NotContain("private-hotword");
+    }
+
+    [Fact]
     public void DisabledDiagnosticsDoesNotAllocateBackendEventLogShape()
     {
         var dir = Directory.CreateTempSubdirectory();

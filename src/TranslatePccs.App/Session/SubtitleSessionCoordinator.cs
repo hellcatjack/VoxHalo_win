@@ -319,7 +319,7 @@ public sealed class SubtitleSessionCoordinator
             ["tentative_text"] = evt.TentativeText,
             ["committed_text"] = evt.CommittedText,
             ["translation"] = evt.Translation,
-            ["message"] = evt.Message
+            ["message_length"] = LengthOf(evt.Message)
         });
     }
 
