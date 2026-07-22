@@ -1,6 +1,7 @@
 using FluentAssertions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using TranslatePccs.App;
 using TranslatePccs.App.Audio;
@@ -55,6 +56,49 @@ public sealed class MainWindowTests
                 recognitionLayoutGroup.CornerRadius.Should().Be(new CornerRadius(6));
                 statusPanel.CornerRadius.Should().Be(new CornerRadius(8));
                 actionBar.HorizontalAlignment.Should().Be(HorizontalAlignment.Stretch);
+            }
+            finally
+            {
+                mainWindow.Close();
+                subtitleWindow.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void MainWindowProvidesAnAutomaticallyPersistedMultilineHotwordEditor()
+    {
+        RunOnSta(() =>
+        {
+            var audio = new FakeAudioCaptureService();
+            var coordinator = new SubtitleSessionCoordinator(
+                new FakeVoxBridgeClient(),
+                audio,
+                new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+            var settingsPath = Path.Combine(Directory.CreateTempSubdirectory().FullName, "settings.json");
+            var viewModel = new OperatorViewModel(coordinator, new SettingsStore(settingsPath), audio, new MonitorService());
+            var subtitleWindow = new SubtitleWindow(new SubtitleViewModel());
+            var mainWindow = new MainWindow(viewModel, subtitleWindow);
+            try
+            {
+                var editor = mainWindow.FindName("HotwordsTextBox").Should().BeOfType<TextBox>().Subject;
+
+                editor.AcceptsReturn.Should().BeTrue();
+                editor.TextWrapping.Should().Be(TextWrapping.Wrap);
+                editor.VerticalScrollBarVisibility.Should().Be(ScrollBarVisibility.Auto);
+                editor.VerticalContentAlignment.Should().Be(VerticalAlignment.Top);
+                editor.ToolTip.Should().BeOfType<string>().Which.Should().Contain("24").And.Contain("160");
+
+                var textBinding = BindingOperations.GetBinding(editor, TextBox.TextProperty);
+                textBinding.Should().NotBeNull();
+                textBinding!.Path.Path.Should().Be(nameof(OperatorViewModel.HotwordsText));
+                textBinding.Mode.Should().Be(BindingMode.TwoWay);
+                textBinding.UpdateSourceTrigger.Should().Be(UpdateSourceTrigger.PropertyChanged);
+                textBinding.Delay.Should().Be(300);
+
+                var enabledBinding = BindingOperations.GetBinding(editor, UIElement.IsEnabledProperty);
+                enabledBinding.Should().NotBeNull();
+                enabledBinding!.Path.Path.Should().Be(nameof(OperatorViewModel.CanEditSessionSettings));
             }
             finally
             {
