@@ -8,6 +8,7 @@ TranslatePCCS 是一个 Windows 实时双语字幕客户端。它从麦克风、
 - NAudio 麦克风、线路输入和系统回放采集；
 - 16 kHz、16-bit、单声道 PCM 实时传输；
 - 透明、置顶、鼠标穿透的字幕叠加层；
+- 会话热词（Hotwords），用于加强生僻人名、术语和缩写的识别；
 - 断线及长静音后的会话重连；
 - 可选的认证登录和隐私保护诊断日志。
 
@@ -30,6 +31,8 @@ dotnet run --project .\src\TranslatePccs.App\TranslatePccs.App.csproj
 ## 认证与隐私
 
 认证密码不写入 `%APPDATA%\TranslatePccs\settings.json`。优先在界面中输入；也可通过 `VOXBRIDGE_AUTH_PASSWORD` 提供，但该值在清除前会同时存在于启动应用的 shell 环境和应用进程中。不要提交 `artifacts/`、浏览器 profile、日志、转录、媒体或本地环境文件。
+
+热词会自动以原始文本保存在本机 `settings.json`，并在每次启动或重建后端会话时发送给所选 VoxBridge 后端。热词可能包含姓名或内部术语，分享设置文件前应先检查；客户端诊断日志只记录热词数量、字符数和启用状态，不记录热词正文。
 
 诊断日志默认关闭；即使启用，字幕正文也默认脱敏。`TRANSLATEPCCS_DIAGNOSTIC_TRANSCRIPTS=1` 会允许日志记录识别和翻译正文，只应在受控环境中短期开启。
 

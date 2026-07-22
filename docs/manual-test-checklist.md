@@ -13,6 +13,17 @@
 - Confirm at least one audio input appears.
 - Confirm at least one monitor appears.
 
+## Hotwords
+
+- Enter `Elisha, Qwen3-ASR elisha，U.S.` and confirm the raw text remains after restarting the client.
+- Press Start and confirm the backend receives `asr_context_terms` in the order `Elisha`, `Qwen3-ASR`, `U.S.`.
+- Confirm status becomes `Running · Hotwords: 3` when the current backend acknowledges the terms.
+- Disconnect the backend or trigger the existing long-idle reconnect path; confirm the reconnect sends the same three-term snapshot.
+- Stop, enter a term ending in sentence punctuation, and confirm startup is blocked without clearing the editor.
+- Verify 24 terms and 160 joined characters are accepted at the boundary; verify larger values are rejected without truncation.
+- Clear the editor and confirm the next start sends `asr_context_terms: []` and shows plain `Running`.
+- Against an older compatible backend that omits hotword metadata from `started`, confirm a non-empty request shows `Running · Hotwords not confirmed` without breaking audio/subtitles.
+
 ## Chinese -> English
 
 - Select `ChineseToEnglish`.
@@ -70,4 +81,6 @@ Manual foreground verification:
 - With diagnostics enabled and transcript diagnostics disabled, confirm transcript fields are `<redacted>`.
 - With diagnostics enabled, confirm authentication username, audio device name, audio device ID, passwords, cookies, and Authorization values remain `<redacted>`.
 - With transcript diagnostics explicitly enabled, confirm only transcript fields become visible; authentication and operator/device metadata remain `<redacted>`.
+- With either transcript setting, confirm hotword values never appear in `client.log`; only count, character length, active state, and acknowledged count may appear.
+- Before sharing `%APPDATA%\TranslatePccs\settings.json`, confirm `AsrContextTermsText` contains no identifying names or internal terminology.
 - Delete privacy-test logs and copied settings files after verification.
