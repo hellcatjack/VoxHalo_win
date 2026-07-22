@@ -8,7 +8,10 @@ public static class AsrContextTermsParser
     public const int MaxTerms = 24;
     public const int MaxJoinedChars = 160;
 
-    private static readonly char[] SentencePunctuation = ['.', '。', '!', '！', '?', '？', ';', '；', ':', '：'];
+    private static readonly char[] SentencePunctuation = ['。', '!', '！', '?', '？', ';', '；', ':', '：'];
+    private static readonly Regex PeriodAtBoundary = new(
+        "\\.[\"'”’\\)\\]）】》]*$",
+        RegexOptions.CultureInvariant);
     private static readonly Regex DottedUppercaseInitialism = new(
         "^(?:[A-Z]\\.){2,}$",
         RegexOptions.CultureInvariant);
@@ -79,6 +82,13 @@ public static class AsrContextTermsParser
         }
     }
 
-    private static bool ContainsDisallowedSentencePunctuation(string term) =>
-        term.IndexOfAny(SentencePunctuation) >= 0 && !DottedUppercaseInitialism.IsMatch(term);
+    private static bool ContainsDisallowedSentencePunctuation(string term)
+    {
+        if (term.IndexOfAny(SentencePunctuation) >= 0)
+        {
+            return true;
+        }
+
+        return PeriodAtBoundary.IsMatch(term) && !DottedUppercaseInitialism.IsMatch(term);
+    }
 }

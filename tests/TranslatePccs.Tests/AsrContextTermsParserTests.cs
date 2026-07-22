@@ -41,6 +41,14 @@ public sealed class AsrContextTermsParserTests
         AsrContextTermsParser.Parse("U.S. U.K.").Should().Equal("U.S.", "U.K.");
     }
 
+    [Theory]
+    [InlineData("Node.js")]
+    [InlineData("v1.2")]
+    public void AllowsPeriodsInsideProfessionalTerms(string raw)
+    {
+        AsrContextTermsParser.Parse(raw).Should().Equal(raw);
+    }
+
     [Fact]
     public void RejectsMoreThanTwentyFourTermsWithoutTruncating()
     {
