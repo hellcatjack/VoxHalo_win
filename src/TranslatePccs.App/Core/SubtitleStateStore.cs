@@ -7,14 +7,19 @@ public sealed class SubtitleStateStore
 {
     private const int MaxPrimarySegments = 24;
     private const int MaxReferenceSegments = 24;
+    private const int MaxRetainedRows = 48;
+    private const int MaxRetainedAggregateCharacters = 16 * 1024;
     private TranslationDirection _direction;
     private readonly List<SubtitleRow> _rows = [];
     private readonly Dictionary<string, string> _displayedTranslationsBySentenceId = new(StringComparer.Ordinal);
     private readonly HashSet<string> _translationRefreshSentenceIds = new(StringComparer.Ordinal);
     private string _aggregatePrimaryText = "";
     private bool _aggregatePrimaryAllowsLooseTail;
-    private string _committedReferenceAggregateRawText = "";
+    private int _aggregatePrimarySourceLength = -1;
+    private ulong _aggregatePrimarySourceFingerprint;
     private string _committedReferenceAggregateText = "";
+    private int _committedReferenceAggregateSourceLength = -1;
+    private ulong _committedReferenceAggregateSourceFingerprint;
     private string? _referenceSentenceId;
     private string _referenceText = "";
     private string[] _cachedPrimarySegments = [];
@@ -43,8 +48,11 @@ public sealed class SubtitleStateStore
         _translationRefreshSentenceIds.Clear();
         _aggregatePrimaryText = "";
         _aggregatePrimaryAllowsLooseTail = false;
-        _committedReferenceAggregateRawText = "";
+        _aggregatePrimarySourceLength = -1;
+        _aggregatePrimarySourceFingerprint = 0;
         _committedReferenceAggregateText = "";
+        _committedReferenceAggregateSourceLength = -1;
+        _committedReferenceAggregateSourceFingerprint = 0;
         _referenceSentenceId = null;
         _referenceText = "";
         ResetDisplayCache();
@@ -87,8 +95,38 @@ public sealed class SubtitleStateStore
                 break;
         }
 
+        PruneOldRows();
         Current = BuildCurrent();
         return Current;
+    }
+
+    private void PruneOldRows()
+    {
+        var removeCount = _rows.Count - MaxRetainedRows;
+        if (removeCount <= 0)
+        {
+            return;
+        }
+
+        var removedCurrentReference = false;
+        for (var index = 0; index < removeCount; index++)
+        {
+            var sentenceId = _rows[index].SentenceId;
+            _displayedTranslationsBySentenceId.Remove(sentenceId);
+            _translationRefreshSentenceIds.Remove(sentenceId);
+            removedCurrentReference |= sentenceId == _referenceSentenceId;
+        }
+
+        _rows.RemoveRange(0, removeCount);
+        if (removedCurrentReference)
+        {
+            var latestSourceRow = _rows.LastOrDefault(row => !string.IsNullOrWhiteSpace(row.SourceText));
+            _referenceSentenceId = latestSourceRow?.SentenceId;
+            _referenceText = latestSourceRow?.SourceText ?? "";
+        }
+
+        _primarySegmentsDirty = true;
+        _referenceSegmentsDirty = true;
     }
 
     private void UpsertSource(VoxBridgeEvent evt, bool clearTranslation)
@@ -202,12 +240,27 @@ public sealed class SubtitleStateStore
 
     private void ApplyAggregateTranslation(string? value, bool allowLooseTail)
     {
-        var aggregate = NormalizeSubtitleSegment(value ?? "");
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        var sourceFingerprint = ComputeRecentAggregateFingerprint(value);
+        if (value.Length == _aggregatePrimarySourceLength &&
+            sourceFingerprint == _aggregatePrimarySourceFingerprint &&
+            _aggregatePrimaryAllowsLooseTail == allowLooseTail)
+        {
+            return;
+        }
+
+        var aggregate = NormalizeRecentAggregate(value);
         if (string.IsNullOrWhiteSpace(aggregate))
         {
             return;
         }
 
+        _aggregatePrimarySourceLength = value.Length;
+        _aggregatePrimarySourceFingerprint = sourceFingerprint;
         if (!string.Equals(_aggregatePrimaryText, aggregate, StringComparison.Ordinal) ||
             _aggregatePrimaryAllowsLooseTail != allowLooseTail)
         {
@@ -230,45 +283,71 @@ public sealed class SubtitleStateStore
 
     private void ApplyCommittedReferenceAggregate(string? value)
     {
-        var rawAggregate = value?.Trim() ?? "";
-        if (string.IsNullOrWhiteSpace(rawAggregate) ||
-            string.Equals(_committedReferenceAggregateRawText, rawAggregate, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(value))
         {
             return;
         }
 
-        var aggregate = NormalizeSubtitleSegment(rawAggregate);
+        var sourceFingerprint = ComputeRecentAggregateFingerprint(value);
+        if (value.Length == _committedReferenceAggregateSourceLength &&
+            sourceFingerprint == _committedReferenceAggregateSourceFingerprint)
+        {
+            return;
+        }
+
+        var aggregate = NormalizeRecentAggregate(value);
         if (string.IsNullOrWhiteSpace(aggregate))
         {
             return;
         }
 
-        _committedReferenceAggregateRawText = rawAggregate;
-        if (!string.Equals(_committedReferenceAggregateText, aggregate, StringComparison.Ordinal))
+        _committedReferenceAggregateSourceLength = value.Length;
+        _committedReferenceAggregateSourceFingerprint = sourceFingerprint;
+        if (string.Equals(_committedReferenceAggregateText, aggregate, StringComparison.Ordinal))
         {
-            _committedReferenceAggregateText = aggregate;
-            _referenceSegmentsDirty = true;
+            return;
         }
+
+        _committedReferenceAggregateText = aggregate;
+        _referenceSegmentsDirty = true;
     }
 
     private void ApplyPartialAggregateTranslation(string? value)
     {
-        var aggregate = NormalizeSubtitleSegment(value ?? "");
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        var sourceFingerprint = ComputeRecentAggregateFingerprint(value);
+        if (value.Length == _aggregatePrimarySourceLength &&
+            sourceFingerprint == _aggregatePrimarySourceFingerprint)
+        {
+            return;
+        }
+
+        var aggregate = NormalizeRecentAggregate(value);
         if (string.IsNullOrWhiteSpace(aggregate) ||
-            string.Equals(_aggregatePrimaryText, aggregate, StringComparison.Ordinal) ||
             !CanUsePartialAggregateTranslation(aggregate))
         {
             return;
         }
 
-        ApplyAggregateTranslation(aggregate, allowLooseTail: false);
+        _aggregatePrimarySourceLength = value.Length;
+        _aggregatePrimarySourceFingerprint = sourceFingerprint;
+        if (!string.Equals(_aggregatePrimaryText, aggregate, StringComparison.Ordinal))
+        {
+            _aggregatePrimaryText = aggregate;
+            _aggregatePrimaryAllowsLooseTail = false;
+            _primarySegmentsDirty = true;
+        }
     }
 
     private bool CanUsePartialAggregateTranslation(string aggregate)
     {
         var displayedText = JoinSubtitleStream(BuildDisplayedPrimarySegments());
         return string.IsNullOrWhiteSpace(displayedText) ||
-            aggregate.StartsWith(displayedText, StringComparison.Ordinal);
+            aggregate.Contains(displayedText, StringComparison.Ordinal);
     }
 
     private void ApplyLiveReference(VoxBridgeEvent evt)
@@ -341,8 +420,11 @@ public sealed class SubtitleStateStore
         _translationRefreshSentenceIds.Clear();
         _aggregatePrimaryText = "";
         _aggregatePrimaryAllowsLooseTail = false;
-        _committedReferenceAggregateRawText = "";
+        _aggregatePrimarySourceLength = -1;
+        _aggregatePrimarySourceFingerprint = 0;
         _committedReferenceAggregateText = "";
+        _committedReferenceAggregateSourceLength = -1;
+        _committedReferenceAggregateSourceFingerprint = 0;
         _referenceSentenceId = null;
         _referenceText = "";
         ResetDisplayCache();
@@ -438,10 +520,11 @@ public sealed class SubtitleStateStore
             return KeepNewestSegments(segments);
         }
 
-        if (aggregate.Length > structuredText.Length &&
-            aggregate.StartsWith(structuredText, StringComparison.Ordinal))
+        var structuredIndex = aggregate.LastIndexOf(structuredText, StringComparison.Ordinal);
+        if (structuredIndex >= 0 &&
+            aggregate.Length > structuredIndex + structuredText.Length)
         {
-            AddIfNotBlank(segments, aggregate[structuredText.Length..]);
+            AddIfNotBlank(segments, aggregate[(structuredIndex + structuredText.Length)..]);
             return KeepNewestSegments(segments);
         }
 
@@ -562,6 +645,37 @@ public sealed class SubtitleStateStore
 
     private static string NormalizeSubtitleSegment(string text) =>
         CollapseWhitespace(text);
+
+    private static string NormalizeRecentAggregate(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return "";
+        }
+
+        var start = Math.Max(0, text.Length - MaxRetainedAggregateCharacters);
+        if (start > 0 && start < text.Length && char.IsLowSurrogate(text[start]))
+        {
+            start++;
+        }
+
+        return CollapseWhitespace(text[start..]);
+    }
+
+    private static ulong ComputeRecentAggregateFingerprint(string text)
+    {
+        const ulong offsetBasis = 14695981039346656037;
+        const ulong prime = 1099511628211;
+        var hash = offsetBasis;
+        var start = Math.Max(0, text.Length - MaxRetainedAggregateCharacters);
+        for (var index = start; index < text.Length; index++)
+        {
+            hash ^= text[index];
+            hash *= prime;
+        }
+
+        return hash;
+    }
 
     private static string CollapseWhitespace(string? text)
     {

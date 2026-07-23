@@ -570,8 +570,72 @@ public sealed class SessionCoordinatorTests
         statuses.Last().Should().Be("Running");
     }
 
+    [Fact]
+    public async Task SlowAudioSendKeepsARecentBoundedBacklogWithoutConcurrentSends()
+    {
+        var firstSendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newestFrameSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakeVoxBridgeClient
+        {
+            OnSendAudioFrameAsync = async (frame, cancellationToken) =>
+            {
+                if (frame[0] == 0)
+                {
+                    firstSendStarted.TrySetResult();
+                    await releaseFirstSend.Task.WaitAsync(cancellationToken);
+                }
+
+                if (frame[0] == 100)
+                {
+                    newestFrameSent.TrySetResult();
+                }
+            }
+        };
+        var audio = new FakeAudioCaptureService();
+        var coordinator = new SubtitleSessionCoordinator(
+            client,
+            audio,
+            new SubtitleStateStore(TranslationDirection.EnglishToChinese));
+
+        await coordinator.StartAsync(
+            new Uri("wss://example.test/ws"),
+            TranslationDirection.EnglishToChinese,
+            new AudioDeviceInfo("loopback", "System Audio", true),
+            CancellationToken.None);
+
+        audio.Raise([0]);
+        await firstSendStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        for (var value = 1; value <= 100; value++)
+        {
+            audio.Raise([(byte)value]);
+        }
+
+        client.AudioSendAttempts.Should().Be(1);
+        releaseFirstSend.TrySetResult();
+        await newestFrameSent.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        client.MaxConcurrentAudioSends.Should().Be(1);
+        client.SentAudioPayloads.Select(frame => (int)frame[0])
+            .Should().Equal([0, 93, 94, 95, 96, 97, 98, 99, 100]);
+
+        client.OnFinishAsync = () =>
+        {
+            client.Raise(new VoxBridgeEvent { Type = VoxBridgeEventType.Final, RawType = "final" });
+            return Task.CompletedTask;
+        };
+        await coordinator.StopAsync();
+    }
+
     private sealed class FakeVoxBridgeClient : IVoxBridgeClient
     {
+        private readonly object _sentAudioGate = new();
+        private readonly List<byte[]> _sentAudioPayloads = [];
+        private int _activeAudioSends;
+        private int _audioSendAttempts;
+        private int _maxConcurrentAudioSends;
+        private int _sentAudioFrames;
+
         public event EventHandler<VoxBridgeEvent>? EventReceived;
         public event EventHandler<string>? StatusChanged;
         public bool IsConnected { get; private set; }
@@ -580,8 +644,22 @@ public sealed class SessionCoordinatorTests
         public int ConnectCount { get; private set; }
         public int StartCount { get; private set; }
         public List<string[]> StartedContextSnapshots { get; } = [];
-        public int SentAudioFrames { get; private set; }
+        public int SentAudioFrames => Volatile.Read(ref _sentAudioFrames);
+        public int AudioSendAttempts => Volatile.Read(ref _audioSendAttempts);
+        public int MaxConcurrentAudioSends => Volatile.Read(ref _maxConcurrentAudioSends);
+        public IReadOnlyList<byte[]> SentAudioPayloads
+        {
+            get
+            {
+                lock (_sentAudioGate)
+                {
+                    return _sentAudioPayloads.ToArray();
+                }
+            }
+        }
+
         public Func<Task>? OnFinishAsync { get; set; }
+        public Func<byte[], CancellationToken, Task>? OnSendAudioFrameAsync { get; set; }
         public Action? OnStart { get; set; }
 
         public VoxBridgeAuthCredentials? ConnectedAuthCredentials { get; private set; }
@@ -610,15 +688,34 @@ public sealed class SessionCoordinatorTests
         public Task SetTranslationDirectionAsync(TranslationDirection direction, CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
-        public Task SendAudioFrameAsync(byte[] pcm16Frame, CancellationToken cancellationToken)
+        public async Task SendAudioFrameAsync(byte[] pcm16Frame, CancellationToken cancellationToken)
         {
             if (!IsConnected)
             {
                 throw new InvalidOperationException("not connected");
             }
 
-            SentAudioFrames++;
-            return Task.CompletedTask;
+            Interlocked.Increment(ref _audioSendAttempts);
+            var activeSends = Interlocked.Increment(ref _activeAudioSends);
+            UpdateMaximum(ref _maxConcurrentAudioSends, activeSends);
+            lock (_sentAudioGate)
+            {
+                _sentAudioPayloads.Add(pcm16Frame.ToArray());
+            }
+
+            try
+            {
+                if (OnSendAudioFrameAsync is not null)
+                {
+                    await OnSendAudioFrameAsync(pcm16Frame, cancellationToken);
+                }
+
+                Interlocked.Increment(ref _sentAudioFrames);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeAudioSends);
+            }
         }
 
         public Task FinishAsync(CancellationToken cancellationToken) =>
@@ -631,6 +728,21 @@ public sealed class SessionCoordinatorTests
         public void RaiseStatus(string status) => StatusChanged?.Invoke(this, status);
 
         public void Disconnect() => IsConnected = false;
+
+        private static void UpdateMaximum(ref int maximum, int candidate)
+        {
+            var current = Volatile.Read(ref maximum);
+            while (candidate > current)
+            {
+                var observed = Interlocked.CompareExchange(ref maximum, candidate, current);
+                if (observed == current)
+                {
+                    return;
+                }
+
+                current = observed;
+            }
+        }
     }
 
     private sealed class FakeAudioCaptureService : IAudioCaptureService

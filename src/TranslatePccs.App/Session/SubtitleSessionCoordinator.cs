@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using TranslatePccs.App.Audio;
 using TranslatePccs.App.Core;
 using TranslatePccs.App.Diagnostics;
@@ -7,7 +8,9 @@ namespace TranslatePccs.App.Session;
 
 public sealed class SubtitleSessionCoordinator
 {
+    private const int MaxPendingAudioFrames = 8;
     private static readonly TimeSpan StopFinalTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan AudioDrainTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AudioIdleReconnectThreshold = TimeSpan.FromMinutes(8);
 
     private readonly IVoxBridgeClient _client;
@@ -19,6 +22,9 @@ public sealed class SubtitleSessionCoordinator
     private readonly SemaphoreSlim _stopGate = new(1, 1);
     private readonly object _backendStateGate = new();
     private CancellationTokenSource? _sessionCts;
+    private CancellationTokenSource? _audioSenderCts;
+    private Channel<byte[]>? _audioFrames;
+    private Task? _audioSenderTask;
     private TaskCompletionSource? _finalEvent;
     private Uri? _backendUri;
     private VoxBridgeAuthCredentials? _authCredentials;
@@ -30,6 +36,7 @@ public sealed class SubtitleSessionCoordinator
     private string? _backendSessionErrorMessage;
     private string _runningStatus = "Running";
     private long _audioFramesSent;
+    private long _audioFramesDropped;
     private DateTimeOffset? _lastAudioFrameAt;
 
     public SubtitleSessionCoordinator(
@@ -89,6 +96,7 @@ public sealed class SubtitleSessionCoordinator
         ResetBackendSessionFault();
         _runningStatus = "Running";
         _audioFramesSent = 0;
+        _audioFramesDropped = 0;
         _lastAudioFrameAt = null;
         _diagnostics?.Event("session_start", new Dictionary<string, string?>
         {
@@ -106,14 +114,16 @@ public sealed class SubtitleSessionCoordinator
         await _client.ConnectAsync(backendUri, authCredentials, _sessionCts.Token);
         await _client.StartAsync(direction, _asrContextTerms, _sessionCts.Token);
         ThrowIfBackendSessionFaulted();
-        await _audio.StartAsync(device, _sessionCts.Token);
+        StartAudioSender(_sessionCts.Token);
         try
         {
+            await _audio.StartAsync(device, _sessionCts.Token);
             PublishRunningStatusOrThrow();
         }
         catch
         {
             await _audio.StopAsync();
+            await StopAudioSenderAsync(drainPendingFrames: false);
             throw;
         }
     }
@@ -132,6 +142,7 @@ public sealed class SubtitleSessionCoordinator
             _isStopping = true;
             _isRunning = false;
             await _audio.StopAsync();
+            await StopAudioSenderAsync(drainPendingFrames: true);
             if (_client.IsConnected && !IsBackendSessionFaulted())
             {
                 StatusChanged?.Invoke(this, "Finishing");
@@ -211,35 +222,146 @@ public sealed class SubtitleSessionCoordinator
         }
     }
 
-    private async void OnPcmFrameReady(object? sender, byte[] frame)
+    private void OnPcmFrameReady(object? sender, byte[] frame)
     {
         if (!_isRunning || _sessionCts?.IsCancellationRequested == true)
         {
             return;
         }
 
+        MarkBackendFaultedAfterLongAudioGap();
+        var audioFrames = Volatile.Read(ref _audioFrames);
+        if (audioFrames is null || audioFrames.Writer.TryWrite(frame))
+        {
+            return;
+        }
+
+        if (!_isRunning)
+        {
+            return;
+        }
+
+        var droppedFrames = 0;
+        if (audioFrames.Reader.TryRead(out _))
+        {
+            droppedFrames++;
+        }
+
+        if (!audioFrames.Writer.TryWrite(frame))
+        {
+            droppedFrames++;
+        }
+
+        if (droppedFrames > 0)
+        {
+            RecordDroppedAudioFrames(droppedFrames);
+        }
+    }
+
+    private void StartAudioSender(CancellationToken sessionCancellationToken)
+    {
+        var audioFrames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxPendingAudioFrames)
+        {
+            FullMode = BoundedChannelFullMode.Wait,
+            SingleReader = false,
+            SingleWriter = false,
+            AllowSynchronousContinuations = false
+        });
+        var senderCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCancellationToken);
+        _audioFrames = audioFrames;
+        _audioSenderCts = senderCts;
+        _audioSenderTask = Task.Run(
+            () => SendQueuedAudioAsync(audioFrames.Reader, senderCts.Token),
+            CancellationToken.None);
+    }
+
+    private async Task StopAudioSenderAsync(bool drainPendingFrames)
+    {
+        var audioFrames = Interlocked.Exchange(ref _audioFrames, null);
+        var senderTask = _audioSenderTask;
+        var senderCts = _audioSenderCts;
+        _audioSenderTask = null;
+        _audioSenderCts = null;
+
+        if (audioFrames is null || senderTask is null || senderCts is null)
+        {
+            senderCts?.Dispose();
+            return;
+        }
+
+        audioFrames.Writer.TryComplete();
+        if (!drainPendingFrames)
+        {
+            senderCts.Cancel();
+        }
+        else if (await Task.WhenAny(senderTask, Task.Delay(AudioDrainTimeout)) != senderTask)
+        {
+            senderCts.Cancel();
+            _diagnostics?.Event("audio_drain_timeout", new Dictionary<string, string?>
+            {
+                ["timeout_ms"] = AudioDrainTimeout.TotalMilliseconds.ToString("0")
+            });
+        }
+
         try
         {
-            MarkBackendFaultedAfterLongAudioGap();
-            await EnsureBackendSessionAsync(_sessionCts?.Token ?? CancellationToken.None);
-            await SendAudioFrameWithReconnectAsync(frame, _sessionCts?.Token ?? CancellationToken.None);
-            var count = Interlocked.Increment(ref _audioFramesSent);
-            if (count <= 3 || count % 50 == 0)
-            {
-                _diagnostics?.Event("audio_frame_sent", new Dictionary<string, string?>
-                {
-                    ["frame_count"] = count.ToString(),
-                    ["frame_bytes"] = frame.Length.ToString()
-                });
-            }
+            await senderTask;
         }
         catch (OperationCanceledException)
         {
         }
-        catch (Exception ex)
+        finally
         {
-            _backendSessionFaulted = true;
-            StatusChanged?.Invoke(this, $"Audio send error: {ex.Message}");
+            senderCts.Dispose();
+        }
+    }
+
+    private async Task SendQueuedAudioAsync(ChannelReader<byte[]> audioFrames, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (var frame in audioFrames.ReadAllAsync(cancellationToken))
+            {
+                try
+                {
+                    await EnsureBackendSessionAsync(cancellationToken);
+                    await SendAudioFrameWithReconnectAsync(frame, cancellationToken);
+                    var count = Interlocked.Increment(ref _audioFramesSent);
+                    if (count <= 3 || count % 50 == 0)
+                    {
+                        _diagnostics?.Event("audio_frame_sent", new Dictionary<string, string?>
+                        {
+                            ["frame_count"] = count.ToString(),
+                            ["frame_bytes"] = frame.Length.ToString()
+                        });
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _backendSessionFaulted = true;
+                    StatusChanged?.Invoke(this, $"Audio send error: {ex.Message}");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private void RecordDroppedAudioFrames(int droppedFrames)
+    {
+        var count = Interlocked.Add(ref _audioFramesDropped, droppedFrames);
+        if (count == droppedFrames || count % 50 < droppedFrames)
+        {
+            _diagnostics?.Event("audio_backlog_trimmed", new Dictionary<string, string?>
+            {
+                ["dropped_frame_count"] = count.ToString(),
+                ["pending_frame_limit"] = MaxPendingAudioFrames.ToString()
+            });
         }
     }
 

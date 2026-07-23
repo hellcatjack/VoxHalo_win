@@ -7,6 +7,55 @@ namespace TranslatePccs.Tests;
 public sealed class SubtitleStateStoreTests
 {
     [Fact]
+    public void LongSessionRetainsOnlyRecentRowsAndDisplayedSegments()
+    {
+        var store = new SubtitleStateStore(TranslationDirection.EnglishToChinese);
+
+        for (var index = 0; index < 2000; index++)
+        {
+            AddTranslatedSentence(
+                store,
+                $"s{index}",
+                $"source {index}.",
+                $"translation {index}.",
+                index * 2);
+        }
+
+        store.Rows.Should().HaveCount(48);
+        store.Rows.Select(row => row.SentenceId)
+            .Should().Equal(Enumerable.Range(1952, 48).Select(index => $"s{index}"));
+        store.Current.PrimarySegments.Should().HaveCount(24);
+        store.Current.PrimarySegments.Should().Equal(
+            Enumerable.Range(1976, 24).Select(index => $"translation {index}."));
+        store.Current.ReferenceSegments.Should().HaveCount(24);
+        store.Current.ReferenceSegments.Should().Equal(
+            Enumerable.Range(1976, 24).Select(index => $"source {index}."));
+    }
+
+    [Fact]
+    public void LargeCumulativePartialAggregatesRetainOnlyARecentTail()
+    {
+        var store = new SubtitleStateStore(TranslationDirection.EnglishToChinese);
+        var historicalText = new string('x', 100_000);
+
+        store.Apply(new VoxBridgeEvent
+        {
+            Type = VoxBridgeEventType.Partial,
+            RawType = "partial",
+            TentativeText = "current live source",
+            CommittedText = $"{historicalText} recent source.",
+            Translation = $"{historicalText} recent translation."
+        });
+
+        store.Current.PrimaryText.Length.Should().BeLessThan(20_000);
+        store.Current.PrimaryText.Should().EndWith("recent translation.");
+        store.Current.PrimarySegments[0].Length.Should().BeLessThan(20_000);
+        store.Current.ReferenceSegments[0].Length.Should().BeLessThan(20_000);
+        store.Current.ReferenceSegments[0].Should().EndWith("recent source.");
+        store.Current.ReferenceText.Should().Be("current live source");
+    }
+
+    [Fact]
     public void TranslationBecomesPrimaryText()
     {
         var store = new SubtitleStateStore(TranslationDirection.ChineseToEnglish);
