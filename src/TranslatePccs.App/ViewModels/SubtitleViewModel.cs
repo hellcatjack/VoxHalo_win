@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
@@ -12,6 +13,10 @@ namespace TranslatePccs.App.ViewModels;
 public sealed class SubtitleViewModel : INotifyPropertyChanged
 {
     private SubtitleDisplayModel _display = SubtitleDisplayModel.Empty(TranslationDirection.ChineseToEnglish);
+    private readonly ObservableCollection<string> _primarySegments = [];
+    private readonly ObservableCollection<string> _referenceSegments = [];
+    private readonly ReadOnlyObservableCollection<string> _primarySegmentsView;
+    private readonly ReadOnlyObservableCollection<string> _referenceSegmentsView;
     private double _primarySubtitleAreaHeight = AppSettings.DefaultTopTranslationAreaHeight;
     private double _primarySubtitleFontSize = AppSettings.DefaultTopTranslationFontSize;
     private double _primarySubtitleTopOffset = AppSettings.DefaultTopTranslationTopOffset;
@@ -21,6 +26,12 @@ public sealed class SubtitleViewModel : INotifyPropertyChanged
     private double _referenceSubtitleBottomOffset = AppSettings.DefaultRecognitionSubtitleBottomOffset;
     private string _referenceSubtitleColor = AppSettings.DefaultRecognitionSubtitleColor;
 
+    public SubtitleViewModel()
+    {
+        _primarySegmentsView = new ReadOnlyObservableCollection<string>(_primarySegments);
+        _referenceSegmentsView = new ReadOnlyObservableCollection<string>(_referenceSegments);
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public string StablePrimaryText => _display.StablePrimaryText;
@@ -29,11 +40,11 @@ public sealed class SubtitleViewModel : INotifyPropertyChanged
 
     public string PrimaryText => _display.PrimaryText;
 
-    public IReadOnlyList<string> PrimarySegments => _display.PrimarySegments;
+    public ReadOnlyObservableCollection<string> PrimarySegments => _primarySegmentsView;
 
     public string ReferenceText => _display.ReferenceText;
 
-    public IReadOnlyList<string> ReferenceSegments => _display.ReferenceSegments;
+    public ReadOnlyObservableCollection<string> ReferenceSegments => _referenceSegmentsView;
 
     public double PrimarySubtitleAreaHeight => _primarySubtitleAreaHeight;
 
@@ -64,11 +75,20 @@ public sealed class SubtitleViewModel : INotifyPropertyChanged
         var stablePrimaryTextChanged = !string.Equals(_display.StablePrimaryText, display.StablePrimaryText, StringComparison.Ordinal);
         var activePrimaryTextChanged = !string.Equals(_display.ActivePrimaryText, display.ActivePrimaryText, StringComparison.Ordinal);
         var primaryTextChanged = !string.Equals(_display.PrimaryText, display.PrimaryText, StringComparison.Ordinal);
-        var primarySegmentsChanged = !SequenceEqual(_display.PrimarySegments, display.PrimarySegments);
+        var primarySegmentsChanged = !SequenceEqual(_primarySegments, display.PrimarySegments);
         var referenceTextChanged = !string.Equals(_display.ReferenceText, display.ReferenceText, StringComparison.Ordinal);
-        var referenceSegmentsChanged = !SequenceEqual(_display.ReferenceSegments, display.ReferenceSegments);
+        var referenceSegmentsChanged = !SequenceEqual(_referenceSegments, display.ReferenceSegments);
 
         _display = display;
+        if (primarySegmentsChanged)
+        {
+            ReconcileSegments(_primarySegments, display.PrimarySegments);
+        }
+
+        if (referenceSegmentsChanged)
+        {
+            ReconcileSegments(_referenceSegments, display.ReferenceSegments);
+        }
 
         if (stablePrimaryTextChanged)
         {
@@ -204,6 +224,93 @@ public sealed class SubtitleViewModel : INotifyPropertyChanged
 
         return true;
     }
+
+    private static void ReconcileSegments(
+        ObservableCollection<string> current,
+        IReadOnlyList<string> next)
+    {
+        if (current.Count == next.Count)
+        {
+            var replacementCount = 0;
+            for (var index = 0; index < current.Count; index++)
+            {
+                if (!string.Equals(current[index], next[index], StringComparison.Ordinal))
+                {
+                    replacementCount++;
+                }
+            }
+
+            var commonBlock = FindLongestCommonBlock(current, next);
+            var blockEditCount = current.Count + next.Count - (commonBlock.Length * 2);
+            if (replacementCount <= blockEditCount)
+            {
+                for (var index = 0; index < current.Count; index++)
+                {
+                    if (!string.Equals(current[index], next[index], StringComparison.Ordinal))
+                    {
+                        current[index] = next[index];
+                    }
+                }
+
+                return;
+            }
+        }
+
+        var retainedBlock = FindLongestCommonBlock(current, next);
+        for (var index = current.Count - 1;
+             index >= retainedBlock.CurrentIndex + retainedBlock.Length;
+             index--)
+        {
+            current.RemoveAt(index);
+        }
+
+        for (var index = 0; index < retainedBlock.CurrentIndex; index++)
+        {
+            current.RemoveAt(0);
+        }
+
+        for (var index = retainedBlock.NextIndex - 1; index >= 0; index--)
+        {
+            current.Insert(0, next[index]);
+        }
+
+        for (var index = retainedBlock.NextIndex + retainedBlock.Length; index < next.Count; index++)
+        {
+            current.Add(next[index]);
+        }
+    }
+
+    private static CommonSegmentBlock FindLongestCommonBlock(
+        IReadOnlyList<string> current,
+        IReadOnlyList<string> next)
+    {
+        var best = new CommonSegmentBlock(0, 0, 0);
+        for (var currentIndex = 0; currentIndex < current.Count; currentIndex++)
+        {
+            for (var nextIndex = 0; nextIndex < next.Count; nextIndex++)
+            {
+                var length = 0;
+                while (currentIndex + length < current.Count &&
+                       nextIndex + length < next.Count &&
+                       string.Equals(
+                           current[currentIndex + length],
+                           next[nextIndex + length],
+                           StringComparison.Ordinal))
+                {
+                    length++;
+                }
+
+                if (length > best.Length)
+                {
+                    best = new CommonSegmentBlock(currentIndex, nextIndex, length);
+                }
+            }
+        }
+
+        return best;
+    }
+
+    private readonly record struct CommonSegmentBlock(int CurrentIndex, int NextIndex, int Length);
 
     private static WpfBrush BuildBrush(string color)
     {

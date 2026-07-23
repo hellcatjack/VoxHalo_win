@@ -88,7 +88,7 @@ public sealed class SubtitleWindowTests
     {
         RunOnSta(() =>
         {
-                var window = new SubtitleWindow(new SubtitleViewModel());
+            var window = new SubtitleWindow(new SubtitleViewModel());
             try
             {
                 var primaryItems = window.FindName("PrimarySubtitleItemsControl").Should().BeOfType<ItemsControl>().Subject;
@@ -421,6 +421,64 @@ public sealed class SubtitleWindowTests
             finally
             {
                 Dispatcher.CurrentDispatcher.Hooks.OperationPosted -= handler;
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void LiveReferenceUpdateKeepsStableSubtitleItemContainers()
+    {
+        RunOnSta(() =>
+        {
+            var viewModel = new SubtitleViewModel();
+            var initialSegments = Enumerable.Range(0, 24).Select(index => $"source {index}").ToArray();
+            viewModel.Update(new SubtitleDisplayModel(
+                [],
+                "",
+                initialSegments[^1],
+                "English",
+                "Chinese",
+                false)
+            {
+                ReferenceSegments = initialSegments
+            });
+            var window = new SubtitleWindow(viewModel)
+            {
+                Width = 1280,
+                Height = 720
+            };
+
+            try
+            {
+                window.Show();
+                DrainDispatcher();
+                window.Measure(new Size(1280, 720));
+                window.Arrange(new Rect(0, 0, 1280, 720));
+                window.UpdateLayout();
+                var items = window.FindName("ReferenceSubtitleItemsControl").Should().BeOfType<ItemsControl>().Subject;
+                var firstStableContainer = items.ItemContainerGenerator.ContainerFromIndex(0);
+                firstStableContainer.Should().NotBeNull();
+                var nextSegments = initialSegments.ToArray();
+                nextSegments[^1] = "updated live source";
+
+                viewModel.Update(new SubtitleDisplayModel(
+                    [],
+                    "",
+                    nextSegments[^1],
+                    "English",
+                    "Chinese",
+                    false)
+                {
+                    ReferenceSegments = nextSegments
+                });
+                window.UpdateLayout();
+
+                items.ItemContainerGenerator.ContainerFromIndex(0)
+                    .Should().BeSameAs(firstStableContainer);
+            }
+            finally
+            {
                 window.Close();
             }
         });
